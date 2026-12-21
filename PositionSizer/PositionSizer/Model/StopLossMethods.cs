@@ -8,6 +8,9 @@ namespace cAlgo.Robots;
 
 public partial class Model
 {
+    /// <summary>The number of decimal places that distances in pips are rounded to, see BotTools.PipDistanceDigits().</summary>
+    private int PipDigits => Symbol.PipDistanceDigits();
+
     public void UpdateStopLossFromTradeTypeChange()
     {
         var sign = TradeType == TradeType.Buy ? -1 : +1;
@@ -33,7 +36,7 @@ public partial class Model
                 if (newPotentialStopLossPrice > EntryPrice)
                 {
                     //Don't change the price, only the pips
-                    StopLoss.Pips = Math.Round((EntryPrice - StopLoss.Price) / Symbol.PipSize, 1);
+                    StopLoss.Pips = Math.Round((EntryPrice - StopLoss.Price) / Symbol.PipSize, PipDigits);
                 }
                 else
                 {
@@ -47,7 +50,7 @@ public partial class Model
                 if (newPotentialStopLossPrice < EntryPrice)
                 {
                     //Don't change the price, only the pips
-                    StopLoss.Pips = Math.Round((StopLoss.Price - EntryPrice) / Symbol.PipSize, 1);
+                    StopLoss.Pips = Math.Round((StopLoss.Price - EntryPrice) / Symbol.PipSize, PipDigits);
                 }
                 else
                 {
@@ -70,7 +73,7 @@ public partial class Model
                     //https://github.com/Waxavi/Andrii-moraru-ctrader/issues/55
                     ChangeStopLossPips(StopLoss.Pips);
                 else
-                    StopLoss.Pips = Math.Round((EntryPrice - StopLoss.Price) / Symbol.PipSize, 1);
+                    StopLoss.Pips = Math.Round((EntryPrice - StopLoss.Price) / Symbol.PipSize, PipDigits);
             }
             else
             {
@@ -78,7 +81,7 @@ public partial class Model
                     //Do not change the pips if the result would be negative
                     ChangeStopLossPips(StopLoss.Pips);
                 else
-                    StopLoss.Pips = Math.Round((StopLoss.Price - EntryPrice) / Symbol.PipSize, 1);
+                    StopLoss.Pips = Math.Round((StopLoss.Price - EntryPrice) / Symbol.PipSize, PipDigits);
             }
         }
     }
@@ -92,7 +95,7 @@ public partial class Model
     /// </summary>
     public double RealStopLossPips =>
         StopLossSpreadAdjusted && StopLoss.Pips > 0
-            ? Math.Round(StopLoss.Pips + Symbol.Spread / Symbol.PipSize, 1)
+            ? Math.Round(StopLoss.Pips + Symbol.Spread / Symbol.PipSize, PipDigits)
             : StopLoss.Pips;
 
     public void UpdateStopLossFromEntryLineMoved()
@@ -123,7 +126,7 @@ public partial class Model
     
     public void ChangeStopLossPips(double pips)
     {
-        StopLoss.Pips = Math.Round(pips, 1);
+        StopLoss.Pips = Math.Round(pips, PipDigits);
         
         UpdateStopLossPriceFromPips();
     }
@@ -141,7 +144,7 @@ public partial class Model
     public void UpdateStopLossPipsFromPrice()
     {
         StopLoss.Pips = TradeType == TradeType.Buy 
-            ? Math.Abs((EntryPrice - StopLoss.Price) / Symbol.PipSize).Round(1) 
-            : Math.Abs((StopLoss.Price - EntryPrice) / Symbol.PipSize).Round(1);
+            ? Math.Abs((EntryPrice - StopLoss.Price) / Symbol.PipSize).Round(PipDigits)
+            : Math.Abs((StopLoss.Price - EntryPrice) / Symbol.PipSize).Round(PipDigits);
     }
 }

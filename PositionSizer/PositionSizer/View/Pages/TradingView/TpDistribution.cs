@@ -48,6 +48,7 @@ public class TpDistribution : CustomControl, ITpDistributionResources
     public event EventHandler FillEquidistantButtonClick;
     public event EventHandler PlaceBeyondMainTpButtonClick;
     public event EventHandler ShareOrPercentageButtonClick;
+    // Raised only by what the user types into a row, see UpdateTpRowValues().
     public event EventHandler<TpDistributionPriceChangedEventArgs> PriceChanged;
     public event EventHandler<TpDistributionPercentageChangedEventArgs> PercentageChanged;
     
@@ -60,21 +61,25 @@ public class TpDistribution : CustomControl, ITpDistributionResources
     {
         _resources = resources;
         _model = model;
-        _grid = new Grid(1, 5)
-        {
+        //_grid = new Grid(1, 5);
+        /*{
             Width = 370
-        };
+        };*/
+        // Left-aligned, like the rows below.
+        // A grid stretched wider than its columns gets one more pixel in every column, and the header would not line up with the rows.
+        _grid = new Grid(1, 5) { HorizontalAlignment = HorizontalAlignment.Left };
 
-        NameTpTextBlock = MakeTextBlock("TP");
+        NameTpTextBlock = MakeTextBlock(Tr.LABEL_TAKEPROFIT_MULTIPLE_DISTANCE);
         FillEquidistantButton = MakeButton("<<");
         FillEquidistantButton.Width = 35;
         FillEquidistantButton.HorizontalAlignment = HorizontalAlignment.Right;
         PlaceBeyondMainTpButton = MakeButton(">>");
         PlaceBeyondMainTpButton.Width = 35;
         PlaceBeyondMainTpButton.HorizontalAlignment = HorizontalAlignment.Right;
-        ShareOrPercentageButton = MakeButton("Share, %");
-        ShareOrPercentageButton.Margin = new Thickness(10, 0, 0, 0);
-        ShareOrPercentageButton.Width = 90;
+        ShareOrPercentageButton = MakeButton(Tr.LABEL_SHARE + ", %");
+        //ShareOrPercentageButton.Margin = new Thickness(10, 0, 0, 0);
+        ShareOrPercentageButton.Margin = new Thickness(4, 0, 0, 0);
+        //ShareOrPercentageButton.Width = 90;
         ShareOrPercentageButton.HorizontalAlignment = HorizontalAlignment.Left;
         
         FillEquidistantButton.Click += OnFillEquidistantButtonOnClick;
@@ -82,7 +87,8 @@ public class TpDistribution : CustomControl, ITpDistributionResources
         ShareOrPercentageButton.Click += OnShareOrPercentageButtonOnClick;
         IsVisible = model.TakeProfits.List.Count > 1;
 
-        _grid.Columns[0].SetWidthInPixels(150);
+        //_grid.Columns[0].SetWidthInPixels(150);
+        _grid.Columns[0].SetWidthInPixels(151);
         _grid.AddChild(NameTpTextBlock, 0, 1);
         _grid.Columns[1].SetWidthInPixels(40);
         _grid.AddChild(FillEquidistantButton, 0, 2);
@@ -90,6 +96,7 @@ public class TpDistribution : CustomControl, ITpDistributionResources
         _grid.AddChild(PlaceBeyondMainTpButton, 0, 3);
         _grid.Columns[3].SetWidthInPixels(40);
         _grid.AddChild(ShareOrPercentageButton, 0, 4);
+        _grid.Columns[4].SetWidthToAuto();
         
         AddChild(_grid);
         
@@ -105,17 +112,22 @@ public class TpDistribution : CustomControl, ITpDistributionResources
         {
             var takeProfit = model.TakeProfits.List[i];
             
-            var nameTextBlock = MakeTextBlock($"Take Profit {i + 1}");
+            var nameTextBlock = MakeTextBlock(Tr.LABEL_TAKEPROFIT + " " + (i + 1));
             
             var priceTextBox = new XTextBoxDouble(takeProfit.Price, model.TakeProfits.Decimals);
             priceTextBox.SetCustomStyle(CustomStyle);
             priceTextBox.HorizontalAlignment = HorizontalAlignment.Right;
             priceTextBox.Width = 118;
             
+            // A share can have one decimal place (12.5).
             var percentageTextBox = new XTextBoxDouble(takeProfit.Distribution, 0);
-            percentageTextBox.Width = 35;
+            percentageTextBox.UseAdaptiveDecimalPlaces = true;
+            percentageTextBox.SyncDisplayFromValue();
+            percentageTextBox.Width = 45;
             percentageTextBox.SetCustomStyle(CustomStyle);
             percentageTextBox.ForegroundColor = model.TakeProfits.DistributionAddsUp ? Color.Black : Color.Red;
+            // After an edit, the field shows the share as it is kept: from 0 to 100, with one decimal place.
+            percentageTextBox.TextUpdatedAndValid += (_, _) => percentageTextBox.SyncDisplayFromValue();
             
             var tpRow = new TpDistributionRow
             {
@@ -127,14 +139,18 @@ public class TpDistribution : CustomControl, ITpDistributionResources
             };
 
             //tpRow.BackgroundColor = Color.LightSlateGray;
+            tpRow.HorizontalAlignment = HorizontalAlignment.Left;
             tpRow.AddRow();
             tpRow.AddChild(tpRow.NameTextBlock, 0, 0);
-            tpRow.Columns[0].SetWidthInPixels(150);
+            //tpRow.Columns[0].SetWidthInPixels(150);
+            tpRow.Columns[0].SetWidthInPixels(151);
             
             tpRow.AddChild(tpRow.PriceTextBox, 0, 1);
-            tpRow.Columns[1].SetWidthInPixels(120);
+            //tpRow.Columns[1].SetWidthInPixels(120);
+            tpRow.Columns[1].SetWidthInPixels(121);
             tpRow.AddChild(tpRow.PercentageTextBox, 0, 2);
-            tpRow.Columns[2].SetWidthInPixels(50);
+            //tpRow.Columns[2].SetWidthInPixels(50);
+            tpRow.Columns[2].SetWidthInPixels(51);
 
             tpRow.PriceTextBox.ValueUpdated += tpRow.PriceTextBoxOnTextUpdatedAndValid;
             tpRow.PriceTextBox.ControlClicked += (_, _) => TrySaveTextBoxesContent(); 
@@ -160,8 +176,15 @@ public class TpDistribution : CustomControl, ITpDistributionResources
         for (var index = 0; index < TpRows.Count; index++)
         {
             var tpDistRow = TpRows[index];
-            tpDistRow.PriceTextBox.Value = tradingModel.TakeProfits.List[index].Price;
-            tpDistRow.PercentageTextBox.Value = tradingModel.TakeProfits.List[index].Distribution;
+            var takeProfit = tradingModel.TakeProfits.List[index];
+
+            // Set without events.
+            if (tpDistRow.PriceTextBox.Value != takeProfit.Price)
+                tpDistRow.PriceTextBox.SetValueWithoutTriggeringEvent(takeProfit.Price);
+
+            if (tpDistRow.PercentageTextBox.Value != takeProfit.Distribution)
+                tpDistRow.PercentageTextBox.SetValueWithoutTriggeringEvent(takeProfit.Distribution);
+
             tpDistRow.PercentageTextBox.ForegroundColor = tradingModel.TakeProfits.DistributionAddsUp ? Color.Black : Color.Red;
         }
     }

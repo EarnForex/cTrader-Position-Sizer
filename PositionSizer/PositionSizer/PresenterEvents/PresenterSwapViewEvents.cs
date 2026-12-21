@@ -7,6 +7,6 @@ public partial class PositionSizer
 {
     private void SwapViewAreaClicked(ButtonClickEventArgs obj)
     {
-        Print($"Swap View Area Clicked");
+        //Print($"Swap View Area Clicked");
     }
 }

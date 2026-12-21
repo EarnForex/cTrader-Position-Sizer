@@ -20,13 +20,19 @@ public partial class Model
             {
                 if (TakeProfits.Mode == TargetMode.Price)
                 {
-                    TakeProfits.List[i].Pips = Math.Abs((TakeProfits.List[i].Price - EntryPrice) / Symbol.PipSize).Round(1);
+                    // An unset (zero) take-profit stays unset.
+                    TakeProfits.List[i].Pips = TakeProfits.List[i].Price == 0
+                        ? 0
+                        : Math.Abs((TakeProfits.List[i].Price - EntryPrice) / Symbol.PipSize).Round(PipDigits);
                 }
                 else
                 {
-                    TakeProfits.List[i].Price = TradeType == TradeType.Buy
-                        ? EntryPrice + TakeProfits.List[i].Pips * Symbol.PipSize
-                        : EntryPrice - TakeProfits.List[i].Pips * Symbol.PipSize;
+                    // The same in the pips mode.
+                    TakeProfits.List[i].Price = TakeProfits.List[i].Pips == 0
+                        ? 0
+                        : TradeType == TradeType.Buy
+                            ? EntryPrice + TakeProfits.List[i].Pips * Symbol.PipSize
+                            : EntryPrice - TakeProfits.List[i].Pips * Symbol.PipSize;
                 }
             }
         }
@@ -40,7 +46,7 @@ public partial class Model
             {
                 takeProfit.Pips = takeProfit.Price == 0
                     ? 0
-                    : Math.Abs((takeProfit.Price - EntryPrice) / Symbol.PipSize).Round(1);
+                    : Math.Abs((takeProfit.Price - EntryPrice) / Symbol.PipSize).Round(PipDigits);
             }
         }
         else
@@ -68,7 +74,28 @@ public partial class Model
         if (!TakeProfitSpreadAdjusted || pips <= 0)
             return pips;
 
-        var adjusted = Math.Round(pips - Symbol.Spread / Symbol.PipSize, 1);
+        var adjusted = Math.Round(pips - Symbol.Spread / Symbol.PipSize, PipDigits);
+
+        return adjusted > 0 ? adjusted : pips;
+    }
+
+    /// <summary>
+    /// The same for an order with another entry price (PositionSizer.ConvertToPendingAndTrade()).
+    /// Zero for an unset take-profit.
+    /// </summary>
+    public double RealTakeProfitPips(int index, double entryPrice)
+    {
+        var price = TakeProfits.List[index].Price;
+
+        if (price == 0)
+            return 0;
+
+        var pips = Math.Round(Math.Abs(price - entryPrice) / Symbol.PipSize, PipDigits);
+
+        if (!TakeProfitSpreadAdjusted || pips <= 0)
+            return pips;
+
+        var adjusted = Math.Round(pips - Symbol.Spread / Symbol.PipSize, PipDigits);
 
         return adjusted > 0 ? adjusted : pips;
     }
@@ -93,7 +120,7 @@ public partial class Model
     /// <c>tp_distance = (OutputRiskMoney * TPMultiplier + OutputPositionSize * commission * 2)
     /// / (OutputPositionSize * UnitCost_reward / TickSize)</c>,
     /// where <c>OutputRiskMoney = (SL loss + 2 * commission) * position size</c> and <c>commission</c> is one-way per lot.
-    /// Here: <c>slBasedPips</c> = <c>StopLoss.Pips * LockedMultiplier * (tpIndex + 1)</c>, so <c>TPMultiplier = slBasedPips / StopLoss.Pips</c>.
+    /// Here: <c>slBasedPips</c> = <c>StopLoss.Pips * TakeProfits.MultiplierOf(tpIndex)</c>, so <c>TPMultiplier = slBasedPips / StopLoss.Pips</c>.
     /// Falls back to <paramref name="slBasedPips"/> when the parameter is off, commission is zero, or volume is unknown.
     /// cAlgo uses <see cref="StandardCommission"/> (symbol commission) instead of MQL5's editable <c>CommissionPerLot</c>.
     /// </summary>
@@ -105,15 +132,17 @@ public partial class Model
         if (!InputUseCommissionToSetTpDistance || StandardCommission() <= 0 || TradeSize.Volume == 0)
             return slBasedPips;
 
-        var pipValueOne = Symbol.AmountRisked(TradeSize.Volume, 1);
+        // The pip value of the whole size, not rounded.
+        var pipValueOne = Symbol.GetPositionPipValue(TradeSize.Lots, TradeSize.Volume);
         if (pipValueOne <= 0)
             return slBasedPips;
 
         var tpMultiplier = slBasedPips / StopLoss.Pips;
         var roundTripCommission = 2 * StandardCommission() * TradeSize.Lots;
-        var riskMoney = Symbol.AmountRisked(TradeSize.Volume, StopLoss.Pips) + roundTripCommission;
+        // At the rate of the stop-loss where the future rate applies (Model.UseFutureRate).
+        var riskMoney = Symbol.AmountRisked(TradeSize.Volume, StopLoss.Pips) * StopLossRateFactor() + roundTripCommission;
 
-        return Math.Round((riskMoney * tpMultiplier + roundTripCommission) / pipValueOne, 1);
+        return Math.Round((riskMoney * tpMultiplier + roundTripCommission) / pipValueOne, PipDigits);
     }
 
     public void SetTakeProfitFromSlDistance(int id, double slBasedPips)
@@ -125,7 +154,16 @@ public partial class Model
             return;
         }
 
-        var pips = CalculateTakeProfitPipsWithCommission(slBasedPips);
+        // Rounded to the precision of a distance: a fractional multiplier can give a distance between two ticks.
+        var pips = Math.Round(CalculateTakeProfitPipsWithCommission(slBasedPips), PipDigits, MidpointRounding.AwayFromZero);
+
+        if (!(pips > 0))
+        {
+            TakeProfits.List[id].Pips = 0.0;
+            TakeProfits.List[id].Price = 0.0000;
+            return;
+        }
+
         TakeProfits.List[id].Pips = pips;
         TakeProfits.List[id].Price = TradeType == TradeType.Buy
             ? EntryPrice + pips * Symbol.PipSize
@@ -156,7 +194,7 @@ public partial class Model
         {
             UpdateTakeProfitPipsLockedOnStopLoss();
 
-            TakeProfits.List[0].Pips = Math.Abs(Math.Round(TakeProfits.List[0].Pips, 1));
+            TakeProfits.List[0].Pips = Math.Abs(Math.Round(TakeProfits.List[0].Pips, PipDigits));
 
             TakeProfits.List[0].Price = TradeType == TradeType.Buy
                 ? EntryPrice + TakeProfits.List[0].Pips * Symbol.PipSize
@@ -164,7 +202,7 @@ public partial class Model
         }
         else
         {
-            TakeProfits.List[0].Pips = Math.Abs(Math.Round(GetAtrPips() * TakeProfitMultiplier, 1));
+            TakeProfits.List[0].Pips = Math.Abs(Math.Round(GetAtrPips() * TakeProfitMultiplier, PipDigits));
 
             TakeProfits.List[0].Price = TradeType == TradeType.Buy
                 ? EntryPrice + TakeProfits.List[0].Pips * Symbol.PipSize
@@ -193,7 +231,7 @@ public partial class Model
         }
         
         TakeProfits.List[id].Price = price;
-        TakeProfits.List[id].Pips = Math.Abs((EntryPrice - price) / Symbol.PipSize).Round(1);
+        TakeProfits.List[id].Pips = Math.Abs((EntryPrice - price) / Symbol.PipSize).Round(PipDigits);
     }
 
     public void AddNewTakeProfit(bool prefillAdditionalTpsBasedOnMain)
@@ -202,7 +240,8 @@ public partial class Model
         var takeProfit = new TakeProfit();
         var pips = TakeProfits.List[0].Pips * (TakeProfits.List.Count + 1);
         
-        if (prefillAdditionalTpsBasedOnMain)
+        // Without a main take-profit, there is nothing to prefill from, as in MT5.
+        if (prefillAdditionalTpsBasedOnMain && pips > 0)
         {
             takeProfit.Price = TradeType == TradeType.Buy 
                 ? EntryPrice + pips * Symbol.PipSize : EntryPrice - pips * Symbol.PipSize;
@@ -229,23 +268,34 @@ public partial class Model
         }   
     }
 
+    /// <summary>Sets every take-profit at the stop-loss distance times its multiplier (Lock TP), see TakeProfits.MultiplierOf().</summary>
     public void UpdateTakeProfitPipsLockedOnStopLoss()
     {
         for (var i = 0; i < TakeProfits.List.Count; i++)
-            SetTakeProfitFromSlDistance(i, StopLoss.Pips * TakeProfits.LockedMultiplier * (i + 1));
+            SetTakeProfitFromSlDistance(i, StopLoss.Pips * TakeProfits.MultiplierOf(i));
 
         RefreshCommissionPipsExtra();
     }
     
+    /// <summary>The same for one take-profit: what its TP button does.</summary>
     public void UpdateTakeProfitPipsLockedOnStopLoss(int id)
     {
-        SetTakeProfitFromSlDistance(id, StopLoss.Pips * TakeProfits.LockedMultiplier * (id + 1));
+        SetTakeProfitFromSlDistance(id, StopLoss.Pips * TakeProfits.MultiplierOf(id));
         RefreshCommissionPipsExtra();
     }
 
     public void SetTakeProfitLockedMultiplier(double value)
     {
         TakeProfits.LockedMultiplier = value;
+    }
+
+    /// <summary>
+    /// Stores the multiplier of a take-profit (zero-based) as entered on the Main tab, see TakeProfits.SetMultiplier().
+    /// The take-profit itself does not move.
+    /// </summary>
+    public void SetTakeProfitMultiplier(int id, double value)
+    {
+        TakeProfits.SetMultiplier(id, value);
     }
 
     public void SyncAtrTakeProfitMultiplierFromLocked()
@@ -258,8 +308,34 @@ public partial class Model
     
     public bool IsAnyTakeProfitInvalid()
     {
-        return TradeType == TradeType.Buy 
-            ? TakeProfits.List.Any(takeProfit => takeProfit.Price <= EntryPrice) 
-            : TakeProfits.List.Any(takeProfit => takeProfit.Price >= EntryPrice);
+        for (var index = 0; index < TakeProfits.List.Count; index++)
+        {
+            if (IsTakeProfitInvalid(index))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a take-profit is on the wrong side of the entry.
+    /// An unset (zero) take-profit is not invalid.
+    /// </summary>
+    public bool IsTakeProfitInvalid(int index)
+    {
+        return IsTakeProfitInvalid(index, EntryPrice);
+    }
+
+    /// <summary>The same for an order with another entry price, see PositionSizer.ConvertToPendingAndTrade().</summary>
+    public bool IsTakeProfitInvalid(int index, double entryPrice)
+    {
+        var price = TakeProfits.List[index].Price;
+
+        if (price == 0)
+            return false;
+
+        return TradeType == TradeType.Buy
+            ? price <= entryPrice
+            : price >= entryPrice;
     }
 }

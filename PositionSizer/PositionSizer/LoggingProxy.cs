@@ -18,6 +18,10 @@ public class LoggingProxy<T> : DispatchProxy
 
     protected override object Invoke(MethodInfo targetMethod, object[] args)
     {
+        // Tracing is off, see Logger.Enabled: the call just goes through.
+        if (!Logger.Enabled)
+            return targetMethod.Invoke(_decorated, args);
+
         // Check if the target method is a property accessor
         bool isPropertyAccessor = targetMethod.IsSpecialName && (targetMethod.Name.StartsWith("get_") || targetMethod.Name.StartsWith("set_"));
 
@@ -58,6 +62,9 @@ public delegate void LogEventHandler(string message);
 
 public static class Logger
 {
+    /// <summary>A debugging aid: with true, every write of a Model property is logged as "Property X value changed to Y".</summary>
+    public static readonly bool Enabled = false;
+
     public static event LogEventHandler LogEvent;
 
     public static void RaiseLogEvent(string message)

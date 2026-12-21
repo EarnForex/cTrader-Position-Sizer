@@ -11,28 +11,49 @@ public class PresenterRiskViewEvents
 
 public partial class PositionSizer
 {
-    private void RiskViewOnIncludeOrdersModeChanged(object sender, EventArgs e)
+    // The three portfolio filters: the event says which radio button has been chosen.
+    private void RiskViewOnIncludeOrdersModeChanged(object sender, IncludeOrdersModeChangedEventArgs e)
     {
-        Model.IncludeOrdersMode = BotTools.NextEnumValue(Model.IncludeOrdersMode);
-        
-        Model.UpdateReadOnlyValues();
-        SetupWindowView.RiskView.Update(Model);
+        if (Model.IncludeOrdersMode == e.Mode)
+            return;
+
+        Model.IncludeOrdersMode = e.Mode;
+        UpdateAfterPortfolioFilterChange();
     }
-    
-    private void RiskViewOnIncludeSymbolsModeChanged(object sender, EventArgs e)
+
+    private void RiskViewOnIncludeSymbolsModeChanged(object sender, IncludeSymbolsModeChangedEventArgs e)
     {
-        Model.IncludeSymbolsMode = BotTools.NextEnumValue(Model.IncludeSymbolsMode);
-        
-        Model.UpdateReadOnlyValues();
-        SetupWindowView.RiskView.Update(Model);
+        if (Model.IncludeSymbolsMode == e.Mode)
+            return;
+
+        Model.IncludeSymbolsMode = e.Mode;
+        UpdateAfterPortfolioFilterChange();
     }
-    
-    private void RiskViewOnIncludeDirectionsModeChanged(object sender, EventArgs e)
+
+    private void RiskViewOnIncludeDirectionsModeChanged(object sender, IncludeDirectionsModeChangedEventArgs e)
     {
-        Model.IncludeDirectionsMode = BotTools.NextEnumValue(Model.IncludeDirectionsMode);
-        
+        if (Model.IncludeDirectionsMode == e.Mode)
+            return;
+
+        Model.IncludeDirectionsMode = e.Mode;
+        UpdateAfterPortfolioFilterChange();
+    }
+
+    /// <summary>
+    /// One of the three filters has been changed on the Risk tab or on the Margin tab.
+    /// The figures of the Risk tab are recalculated, and both tabs are filled.
+    /// </summary>
+    private void UpdateAfterPortfolioFilterChange()
+    {
         Model.UpdateReadOnlyValues();
         SetupWindowView.RiskView.Update(Model);
+
+        if (IsPortfolioMarginShown)
+            Model.UpdatePortfolioMargin();
+        else
+            Model.UpdateMarginUtilization();
+
+        SetupWindowView.MarginView.Update(Model);
     }
     
     private void IgnoreOrdersWithoutStopLossCheckBoxChecked(object sender, EventArgs e)
@@ -69,6 +90,6 @@ public partial class PositionSizer
 
     private void RiskViewAreaClicked(ButtonClickEventArgs obj)
     {
-        Print("Risk View Area Clicked");
+        //Print("Risk View Area Clicked");
     }
 }

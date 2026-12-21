@@ -108,6 +108,9 @@ public class MainView : Button, IMainViewResources
     public event EventHandler TakeProfitButtonClick;
     public event EventHandler<TpLockChangedEventArgs> TpLockChanged;
     public event EventHandler<TakeProfitLockedMultiplierChangedEventArgs> TakeProfitLockedMultiplierChanged;
+    // The same two for the additional take-profits, each with its own TP button and multiplier field.
+    public event EventHandler<TakeProfitButtonClickedEventArgs> AdditionalTakeProfitButtonClick;
+    public event EventHandler<TakeProfitMultiplierChangedEventArgs> AdditionalTakeProfitMultiplierChanged;
 
     #endregion
 
@@ -127,26 +130,27 @@ public class MainView : Button, IMainViewResources
         //(Short, Long) Buttons (Column 1)
         //(Price Target) TextBox (Column 2)
 
-        _tradeButton = MakeButton("Trade");
+        _tradeButton = MakeButton(Tr.BUTTON_TRADE);
         
         if (InputTradeButtonColor != Color.Transparent)
             _tradeButton.BackgroundColor = InputTradeButtonColor;
         
         _tradeButton.Click += OnTradeButtonClicked;
         
-        var entryTextBlock = MakeTextBlock("Entry");
+        var entryTextBlock = MakeTextBlock(Tr.LABEL_ENTRY);
         
-        _longShortButton = MakeButton("Long");
+        _longShortButton = MakeButton(Tr.BUTTON_LONG);
 
         if (InputLongButtonColor != Color.Transparent)
             _longShortButton.BackgroundColor = InputLongButtonColor;
         
         _longShortButton.Width = 59;
+        // No padding, so that the longer translations fit.
+        _longShortButton.Padding = 0;
         _longShortButton.HorizontalAlignment = HorizontalAlignment.Right;
         _longShortButton.Click += LongShortButtonOnClick;
         
         _priceTargetTb = MakeTextBoxDoubleNumeric(Symbol.Ask, Symbol.Digits, Symbol.TickSize, TextBoxOnPriceTargetValueUpdated);
-        //KeyMultiplierFeature.SetFeatureOnButton(_priceTargetTb);
 
         _grid.AddRow();
 
@@ -173,7 +177,6 @@ public class MainView : Button, IMainViewResources
         
         _stopLossTb = MakeTextBoxDoubleNumeric(Symbol.Ask, Symbol.Digits, Symbol.TickSize, TextBoxOnStopLossValueUpdated);
         _stopLossTb.ValidationAllowZero = false;
-        //KeyMultiplierFeature.SetFeatureOnButton(_stopLossTb);
 
         NewRow();
 
@@ -191,14 +194,14 @@ public class MainView : Button, IMainViewResources
 
         if (model.StopLoss.HasDefaultSwitch)
         {
-            var stopLossDefaultButton = MakeButton("Stop Loss");
+            var stopLossDefaultButton = MakeButton(Tr.LABEL_STOPLOSS);
             stopLossDefaultButton.Width = 123;
             stopLossDefaultButton.Click += OnStopLossDefaultButtonOnClick;
             stopLossHeaderGrid.AddChild(stopLossDefaultButton, 0, 0);
         }
         else
         {
-            var stopLossTextBlock = MakeTextBlock("Stop Loss");
+            var stopLossTextBlock = MakeTextBlock(Tr.LABEL_STOPLOSS);
             stopLossHeaderGrid.AddChild(stopLossTextBlock, 0, 0);
         }
 
@@ -220,12 +223,18 @@ public class MainView : Button, IMainViewResources
         var addTakeProfitButton = MakeButton("+");
         addTakeProfitButton.Width = 30;
         addTakeProfitButton.Click += AddTakeProfitButtonOnClick;
+        // A netting account has one take-profit, so the button is hidden, see IsNettedAccount.
+        addTakeProfitButton.IsVisible = !IsNettedAccount;
         
-        _takeProfitButton = MakeButton("TP x");
+        _takeProfitButton = MakeButton(Tr.BUTTON_TP + " x");
         _takeProfitButton.Width = 51;
+        // No padding, so that the Chinese text fits.
+        _takeProfitButton.Padding = 0;
 
         _tpLockedMultiplierTextBox = MakeTextBoxDouble(model.TakeProfits.LockedMultiplier, 0, TextBoxTpLockedMultiplierChanged);
         _tpLockedMultiplierTextBox.UseAdaptiveDecimalPlaces = true;
+        // A multiplier must be above zero, as in MT5 3.17a.
+        _tpLockedMultiplierTextBox.ValidationAllowZero = false;
         _tpLockedMultiplierTextBox.ChangeWriteAreaWidth(38);
         _tpLockedMultiplierTextBox.HorizontalAlignment = HorizontalAlignment.Left;
         _tpLockedMultiplierTextBox.TextAlignment = TextAlignment.Center;
@@ -249,10 +258,9 @@ public class MainView : Button, IMainViewResources
         _takeProfitTb = model.TakeProfits.Mode == TargetMode.Pips
             ? MakeTextBoxDoubleNumeric(model.TakeProfits.List[0].Pips, 1, 0.1, TakeProfitTextBoxOnTextUpdatedAndValid)
             : MakeTextBoxDoubleNumeric(model.TakeProfits.List[0].Price, Symbol.Digits, Symbol.TickSize, TakeProfitTextBoxOnTextUpdatedAndValid);
-        //KeyMultiplierFeature.SetFeatureOnButton(_takeProfitTb);
         
         _takeProfitButton.Click += TakeProfitButtonOnClick;
-        _lockTpCheckBox = MakeCheckBox("Lock TP");
+        _lockTpCheckBox = MakeCheckBox(Tr.CHECKBOX_TPLOCKEDONSL);
         _lockTpCheckBox.Checked += _ => TpLockChanged?.Invoke(this, new TpLockChangedEventArgs(true));
         _lockTpCheckBox.Unchecked += _ => TpLockChanged?.Invoke(this, new TpLockChangedEventArgs(false));
 
@@ -263,13 +271,17 @@ public class MainView : Button, IMainViewResources
             TakeProfitSpreadAdjustChanged?.Invoke(this, new TakeProfitSpreadAdjustChangedEventArgs(enabled));
         };
 
-        _takeProfitGrid = new Grid(0, 3)
+        // The rows of the additional take-profits.
+        // Their first four columns match those of the main take-profit row (takeProfitButtonGrid).
+        _takeProfitGrid = new Grid(0, 5)
         {
             HorizontalAlignment = HorizontalAlignment.Left
         };
-        _takeProfitGrid.Columns[0].SetWidthInPixels(34);
-        _takeProfitGrid.Columns[1].SetWidthInPixels(121);
-        _takeProfitGrid.Columns[2].SetWidthInPixels(102);
+        _takeProfitGrid.Columns[0].SetWidthInPixels(32);
+        _takeProfitGrid.Columns[1].SetWidthInPixels(53);
+        _takeProfitGrid.Columns[2].SetWidthInPixels(40);
+        _takeProfitGrid.Columns[3].SetWidthInPixels(30);
+        _takeProfitGrid.Columns[4].SetWidthInPixels(102);
 
         NewRow();
         _grid.AddChild(takeProfitButtonGrid, _rowIndex, 0, 1, 2);
@@ -292,11 +304,10 @@ public class MainView : Button, IMainViewResources
         //Stop Price TextBlock (Column 0-1)
         //Stop Price TextBox(+-) (Column 2)
         
-        _stopPriceTextBlock = MakeTextBlock("Stop Price");
+        _stopPriceTextBlock = MakeTextBlock(Tr.LABEL_STOPPRICE);
         _stopLimitPriceTextBox = MakeTextBoxDoubleNumeric(model.StopLimitPrice, Symbol.Digits, Symbol.TickSize, TextBoxOnStopLimitPriceChanged);
-        //KeyMultiplierFeature.SetFeatureOnButton(_stopLimitPriceTextBox);
         
-        _wrongStopPriceValueTextBlock = MakeTextBlock("(Wrong Value!!!)");
+        _wrongStopPriceValueTextBlock = MakeTextBlock("(" + Tr.LABEL_WARNING_WRONG_VALUE + ")");
         
         _stopPriceTextBlock.IsVisible = false;
         _stopLimitPriceTextBox.IsVisible = false;
@@ -313,7 +324,7 @@ public class MainView : Button, IMainViewResources
             //THE ATR ROWS Can be disabled if not checked
             //--NEW ROW (ATR Period [ Value ] SL Multiplier [ Value ] SA CheckBox [ Value ])
         
-            _atrPeriodTextBlock = MakeTextBlock("ATR Period");
+            _atrPeriodTextBlock = MakeTextBlock(Tr.LABEL_ATR_PERIOD);
             _atrPeriodTextBlock.Width = 58;
             _atrPeriodTextBox = new XTextBoxInt(model.Period);
             _atrPeriodTextBox = MakeTextBoxInt(model.Period, TextBoxAtrPeriodChanged);
@@ -333,7 +344,7 @@ public class MainView : Button, IMainViewResources
             _atrPeriodAndValueGrid.AddChild(_atrPeriodTextBlock, 0, 0);
             _atrPeriodAndValueGrid.AddChild(_atrPeriodTextBox, 0, 1);
         
-            _atrStopLossMultiplierTextBlock = MakeTextBlock("SL Multiplier:");
+            _atrStopLossMultiplierTextBlock = MakeTextBlock(Tr.LABEL_ATR_SL_MULTIPLIER + ":");
             _atrStopLossMultiplierTextBox = MakeTextBoxDouble(model.StopLossMultiplier, 2, TextBoxAtrStopLossMultiplierChanged);
             _atrStopLossMultiplierTextBox.HorizontalAlignment = HorizontalAlignment.Left;
             _atrStopLossMultiplierTextBox.ChangeWriteAreaWidth(40);
@@ -346,8 +357,8 @@ public class MainView : Button, IMainViewResources
             _grid.AddChild(_atrStopLossMultiplierTextBox, _rowIndex, 2);
         
             //--NEW ROW (ATR = Current Value) TP Multiplier [ Value ])
-            _atrCurrentValueTextBlock = MakeTextBlock("ATR = 0.0000");
-            _atrTpMultiplierTextBlock = MakeTextBlock("TP Multiplier:");
+            _atrCurrentValueTextBlock = MakeTextBlock(Tr.LABEL_ATR_VALUE + " = 0.0000");
+            _atrTpMultiplierTextBlock = MakeTextBlock(Tr.LABEL_ATR_TP_MULTIPLIER + ":");
             _atrTakeProfitMultiplierTextBox = MakeTextBoxDouble(model.TakeProfitMultiplier, 2, TextBoxAtrTakeProfitMultiplierChanged);
             _atrTakeProfitMultiplierTextBox.ChangeWriteAreaWidth(40);
             _atrTakeProfitMultiplierTextBox.HorizontalAlignment = HorizontalAlignment.Left;
@@ -358,8 +369,8 @@ public class MainView : Button, IMainViewResources
             _grid.AddChild(_atrTakeProfitMultiplierTextBox, _rowIndex, 2);
         
             //--NEW ROW (ATR Timeframe [TimeFrame Button])
-            _atrTimeFrameTextBlock = MakeTextBlock("ATR Timeframe");
-            _atrTimeFrameButton = MakeButton("CURRENT");
+            _atrTimeFrameTextBlock = MakeTextBlock(Tr.LABEL_ATR_TIMEFRAME);
+            _atrTimeFrameButton = MakeButton(Tr.BUTTON_ATR_PERIOD_CURRENT);
             _atrTimeFrameButton.Click += AtrTimeFrameButtonOnClick;
         
             NewRow();
@@ -372,11 +383,11 @@ public class MainView : Button, IMainViewResources
         //Order Type Button (Column 2)
         //Hide Lines Button (Column 3)
         
-        var orderTypeTextBlock = MakeTextBlock("Order Type");
+        var orderTypeTextBlock = MakeTextBlock(Tr.LABEL_ORDER_TYPE);
         _orderTypeButton = MakeButton("Market");
         _orderTypeButton.Click += OrderTypeButtonOnClick;
         
-        _hideLinesButton = MakeButton("Hide Lines");
+        _hideLinesButton = MakeButton(Tr.BUTTON_HIDE_LINES);
         _hideLinesButton.Click += OnHideLinesClicked;
 
         NewRow();
@@ -388,7 +399,7 @@ public class MainView : Button, IMainViewResources
         //Commission TextBlock (Column 0-2)
         //Commission TextBox (read-only) (Column 3)
         
-        var commissionTextBlock = MakeTextBlock("Commission");
+        var commissionTextBlock = MakeTextBlock(Tr.LABEL_COSTS_COMMISSION);
         _commissionTextBox = new XTextBoxDouble(Symbol.Commission, 2);
         _commissionTextBox.SetCustomStyle(CustomStyle);
         _commissionTextBox.IsReadOnly = true;
@@ -409,7 +420,10 @@ public class MainView : Button, IMainViewResources
             _accountSizeModeButton.Click += OnAccountSizeModeChanged;
 
             _accountBalanceTextBox = MakeTextBoxDouble(9000.00, 2, OnAccountValueChanged);
-            _accountBalanceTextBox.ValidationAllowZero = false;
+            // Typing 0 switches the custom balance off, as in MT5.
+            // The field then shows the actual account size, hence the re-sync after a valid edit.
+            _accountBalanceTextBox.ValidationAllowZero = true;
+            _accountBalanceTextBox.TextUpdatedAndValid += (_, _) => _accountBalanceTextBox.SyncDisplayFromValue();
 
             _accountSizeAsterisk = MakeTextBlock("*");
             _accountSizeAsterisk.FontWeight = FontWeight.Bold;
@@ -428,8 +442,8 @@ public class MainView : Button, IMainViewResources
         //Input TextBlock (Column 2)
         //Result TextBlock (Column 3)
         
-        var inputTextBlock = MakeTextBlock("Input");
-        var resultTextBlock = MakeTextBlock("Result");
+        var inputTextBlock = MakeTextBlock(Tr.LABEL_INPUT);
+        var resultTextBlock = MakeTextBlock(Tr.LABEL_RESULT);
 
         NewRow();
         _grid.AddChild(inputTextBlock, _rowIndex, 2);
@@ -439,7 +453,7 @@ public class MainView : Button, IMainViewResources
         //Risk % TextBlock (Column 0-1)
         //Risk % TextBox (Column 2)
 
-        var riskTextBlock = MakeTextBlock("Risk %");
+        var riskTextBlock = MakeTextBlock(Tr.LABEL_RISK + " %");
 
         _quickRiskGrid = new Grid(1, 1);
         _quickRiskGrid.AddChild(riskTextBlock, 0, 0);
@@ -486,7 +500,7 @@ public class MainView : Button, IMainViewResources
             //Risk (USD) TextBlock (Column 0-1)
             //Risk (USD) TextBox (Column 2)
         
-            _riskCurrencyTextBlock = MakeTextBlock($"Risk ({Account.Asset.Name})");
+            _riskCurrencyTextBlock = MakeTextBlock(Tr.LABEL_RISK + " (" + Account.Asset.Name + ")");
             _riskCashTextBox = MakeTextBoxDouble(model.TradeSize.RiskInCurrency, 2, RiskCashTextBoxOnTextChanged);
         
             _riskCashResultTextBox = MakeTextBoxDouble(model.TradeSize.RiskInCurrency, 2, RiskCashTextBoxOnTextChanged);
@@ -501,7 +515,7 @@ public class MainView : Button, IMainViewResources
             //Reward (USD) TextBlock (Column 0-1)
             //Reward (USD) TextBox (Column 2)
         
-            _rewardCashTextBlock = MakeTextBlock($"Reward ({Account.Asset.Name})");
+            _rewardCashTextBlock = MakeTextBlock(Tr.LABEL_REWARD + " (" + Account.Asset.Name + ")");
             _rewardCashTextBox = new XTextBoxDouble(model.TradeSize.RewardInCurrency, 2);
             _rewardCashTextBox.SetCustomStyle(CustomStyle);
             _rewardCashTextBox.IsReadOnly = true;
@@ -520,7 +534,7 @@ public class MainView : Button, IMainViewResources
         //Reward/Risk TextBlock (Column 0-1)
         //Reward/Risk TextBox (Column 3)
 
-        _rewardRiskTextBlock = MakeTextBlock("Reward/Risk");
+        _rewardRiskTextBlock = MakeTextBlock(Tr.LABEL_REWARD_RISK);
         
         _rewardRiskTextBox = new XTextBoxDouble(model.TradeSize.RewardRiskRatio, 2);
         _rewardRiskTextBox.SetCustomStyle(CustomStyle);
@@ -533,7 +547,7 @@ public class MainView : Button, IMainViewResources
         _rewardRiskResultTextBox.SetCustomStyle(CustomStyle);
         _rewardRiskResultTextBox.IsReadOnly = true;
 
-        _invalidTpTextBox = MakeTextBoxString("Invalid TP", (_, _) => { });
+        _invalidTpTextBox = MakeTextBoxString(Tr.LABEL_WARNING_INVALID_TP, (_, _) => { });
         _invalidTpTextBox.IsReadOnly = true;
         _invalidTpTextBox.ForegroundColor = Color.Red;
         
@@ -552,7 +566,7 @@ public class MainView : Button, IMainViewResources
 
         if (InputShowMaxPositionSizeButton)
         {
-            var maxPositionSizeButton = MakeButton("Max PS");
+            var maxPositionSizeButton = MakeButton(Tr.BUTTON_MAX_PS);
             maxPositionSizeButton.Width = 100;
 
             NewRow();
@@ -565,11 +579,15 @@ public class MainView : Button, IMainViewResources
             };
         }
         
-        var positionSizeTextBlock = MakeTextBlock("Position Size");
+        var positionSizeTextBlock = MakeTextBlock(Tr.LABEL_POSITION_SIZE);
         _positionSizeTextBox = MakeTextBoxDouble(
             defaultValue: model.TradeSize.Lots,
-            digits: InputCalculateUnadjustedPositionSize ? 8 : CountDecimals(Symbol.VolumeInUnitsToQuantity(Symbol.VolumeInUnitsMin)), 
+            // The decimal places of the volume step.
+            digits: model.LotsDigits(),
             valueUpdatedHandler: PositionSizeTextBoxOnTextChanged);
+        // A typed size is brought into the broker's limits and onto the volume step (Model.UpdateWithTradeSizeLots).
+        // After an edit, the field shows the size as it is used.
+        _positionSizeTextBox.TextUpdatedAndValid += (_, _) => _positionSizeTextBox.SyncDisplayFromValue();
         
         _grid.AddChild(positionSizeTextBlock, _rowIndex, 0, 1, 2);
         _grid.AddChild(_positionSizeTextBox, _rowIndex, 3);
@@ -579,7 +597,7 @@ public class MainView : Button, IMainViewResources
 
         if (InputShowPipValue)
         {
-            var showPipValueTextBlock = MakeTextBlock($"Pip value, {Account.Asset.Name}");
+            var showPipValueTextBlock = MakeTextBlock(Tr.LABEL_POINT_VALUE + ", " + Account.Asset.Name);
             
             _showPipValueTextBox = new XTextBoxDouble(0.00, Account.Asset.Digits);
             _showPipValueTextBox.UseAdaptiveDecimalPlaces = true;
@@ -600,6 +618,9 @@ public class MainView : Button, IMainViewResources
 
         NewRow();
         _grid.AddChild(earnForexTextBlock, _rowIndex, 0, 1, 2);
+
+        // The button of the Costs side panel, at the right of the row of the website address.
+        _grid.AddChild(MakeCostsButton(WindowActive.Main), _rowIndex, 2, 1, 2);
         
         for (int i = 0; i < _rowIndex; i++)
         {
@@ -646,33 +667,73 @@ public class MainView : Button, IMainViewResources
         TakeProfitPriceChanged?.Invoke(this, new TakeProfitPriceChangedEventArgs(0, e.Value));
     }
 
+    /// <summary>
+    /// Whether the account is a netting one.
+    /// It has one take-profit, so the "+" button is not shown, see PositionSizer.KeepOneTakeProfitOnNettedAccount().
+    /// </summary>
+    private bool IsNettedAccount => Account.AccountType == AccountType.Netted;
+
     private void AddTakeProfitButtonOnClick(ButtonClickEventArgs obj)
     {
+        // The button is hidden on a netting account; a click does nothing anyway.
+        if (IsNettedAccount)
+            return;
+
         TrySaveTextBoxesContent();
         AddTakeProfitLevel();
     }
 
     private void AddTakeProfitLevel(bool triggerAlert = true)
     {
-        //new row inside _takeProfitGrid
-        //X which means remove this row, at column 0
-        //"Take Profit (n)" at column 1 (It's a textblock)
-        //TextBox at column 2
+        // A new row inside _takeProfitGrid, with its controls under those of the main take-profit:
+        // "X", which removes the row, at column 0
+        // the "TP x" button of this take-profit at column 1
+        // its multiplier at column 2
+        // the take-profit itself at column 4
 
         var removeButton = MakeButton("X");
         removeButton.Width = 30;
         removeButton.Click += RemoveTakeProfitButtonOnClick;
 
-        var takeProfitBlock = MakeTextBlock($"Take Profit ({_tpViews.Count + 1})");
+        // Zero-based, like the take-profits of the model: the main one is number 0.
+        var id = _tpViews.Count;
+
+        var takeProfitButton = MakeButton(Tr.BUTTON_TP + " x");
+        takeProfitButton.Width = 51;
+        // No padding, as for the main TP button.
+        takeProfitButton.Padding = 0;
+        takeProfitButton.Click += _ =>
+        {
+            // A multiplier that is still being typed counts.
+            TrySaveTextBoxesContent();
+            AdditionalTakeProfitButtonClick?.Invoke(this, new TakeProfitButtonClickedEventArgs(id));
+        };
+
+        // Like the multiplier field of the main take-profit.
+        // Its value comes with Update().
+        var multiplierTextBox = MakeTextBoxDouble(1, 0,
+            (_, args) => AdditionalTakeProfitMultiplierChanged?.Invoke(this, new TakeProfitMultiplierChangedEventArgs(id, args.Value)));
+        multiplierTextBox.UseAdaptiveDecimalPlaces = true;
+        // Zero means "no multiplier of its own": the take-profit follows the main multiplier again.
+        // The field then shows the main multiplier times its number, hence the re-sync after a valid edit.
+        multiplierTextBox.TextUpdatedAndValid += (_, _) => multiplierTextBox.SyncDisplayFromValue();
+        multiplierTextBox.ChangeWriteAreaWidth(38);
+        multiplierTextBox.HorizontalAlignment = HorizontalAlignment.Left;
+        multiplierTextBox.TextAlignment = TextAlignment.Center;
 
         var takeProfitTextBox = new XTextBoxDoubleNumeric(0, Symbol.Digits, Symbol.TickSize);
         takeProfitTextBox.SetCustomStyle(CustomStyle);
+        // The other boxes with +/- buttons get this in MakeTextBoxDoubleNumeric().
+        takeProfitTextBox.StepMultiplier = KeyStepMultiplier;
 
         var row = _takeProfitGrid.Rows.Count;
 
-        var tpView = new TakeProfitRowView(_tpViews.Count, removeButton, takeProfitBlock, takeProfitTextBox);
+        var tpView = new TakeProfitRowView(id, removeButton, takeProfitButton, takeProfitTextBox)
+        {
+            MultiplierTextBox = multiplierTextBox
+        };
 
-        tpView.TakeProfitValueChanged += (sender, args) => 
+        tpView.TakeProfitValueChanged += (sender, args) =>
             TakeProfitPriceChanged?.Invoke(this, new TakeProfitPriceChangedEventArgs(args.Id, args.Value));
 
         tpView.TakeProfitControlClicked += (sender, args) => TrySaveTextBoxesContent();
@@ -687,8 +748,9 @@ public class MainView : Button, IMainViewResources
 
         _takeProfitGrid.AddRow();
         _takeProfitGrid.AddChild(removeButton, row, 0);
-        _takeProfitGrid.AddChild(takeProfitBlock, row, 1);
-        _takeProfitGrid.AddChild(takeProfitTextBox, row, 2);
+        _takeProfitGrid.AddChild(takeProfitButton, row, 1);
+        _takeProfitGrid.AddChild(multiplierTextBox, row, 2);
+        _takeProfitGrid.AddChild(takeProfitTextBox, row, 4);
         _takeProfitGrid.IsVisible = true;
 
         if (triggerAlert)
@@ -706,13 +768,18 @@ public class MainView : Button, IMainViewResources
         _tpViews[^1].RemoveButton.Click -= RemoveTakeProfitButtonOnClick;
         _takeProfitGrid.RemoveChild(_tpViews[^1].RemoveButton);
         _takeProfitGrid.RemoveChild(_tpViews[^1].TakeProfitNTextBlock);
+
+        if (_tpViews[^1].MultiplierTextBox != null)
+            _takeProfitGrid.RemoveChild(_tpViews[^1].MultiplierTextBox);
+
         _takeProfitGrid.RemoveChild(_tpViews[^1].TakeProfitTextBox);
         _tpViews.RemoveAt(_tpViews.Count - 1);
         _takeProfitGrid.RemoveRowAt(_takeProfitGrid.Rows.Count - 1);
         _takeProfitGrid.IsVisible = _takeProfitGrid.Rows.Count > 0;
 
+        // The last row gets its button back: the "X" of an additional take-profit or the "+" of the main one.
         if (_tpViews.Count > 0)
-            _tpViews[^1].RemoveButton.IsVisible = true;
+            _tpViews[^1].RemoveButton.IsVisible = _tpViews.Count > 1 || !IsNettedAccount;
 
         if (triggerAlert)
             TakeProfitLevelRemoved?.Invoke(this, new TakeProfitLevelRemovedEventArgs());
@@ -736,7 +803,7 @@ public class MainView : Button, IMainViewResources
 
     public void UpdateAtrValue(IModel model, Symbol symbol)
     {
-        _atrCurrentValueTextBlock.Text = $"ATR = {model.GetAtrPips().ToString($"0.{new string('0', 2)}")}";
+        _atrCurrentValueTextBlock.Text = $"{Tr.LABEL_ATR_VALUE} = {model.GetAtrPips().ToString($"0.{new string('0', 2)}")}";
     }
 
     private void TextBoxAtrStopLossMultiplierChanged(object sender, ControlValueUpdatedEventArgs<double> e)
@@ -779,9 +846,9 @@ public class MainView : Button, IMainViewResources
     {
         TrySaveTextBoxesContent();
         //options are Equity, Balance, Balance CPR
-        if (_accountSizeModeButton.Text == GetDescription(AccountSizeMode.Equity))
+        if (_accountSizeModeButton.Text == AccountSizeModeText(AccountSizeMode.Equity))
             AccountSizeModeChanged?.Invoke(this, new AccountValueTypeChangedEventArgs(AccountSizeMode.Balance));
-        else if (_accountSizeModeButton.Text == GetDescription(AccountSizeMode.Balance))
+        else if (_accountSizeModeButton.Text == AccountSizeModeText(AccountSizeMode.Balance))
             AccountSizeModeChanged?.Invoke(this, new AccountValueTypeChangedEventArgs(AccountSizeMode.BalanceCpr));
         else
             AccountSizeModeChanged?.Invoke(this, new AccountValueTypeChangedEventArgs(AccountSizeMode.Equity));
@@ -795,14 +862,14 @@ public class MainView : Button, IMainViewResources
 
     public void ChangeLinesStatus()
     {
-        if (_hideLinesButton.Text == "Hide Lines")
+        if (_hideLinesButton.Text == Tr.BUTTON_HIDE_LINES)
         {
-            _hideLinesButton.Text = "Show Lines";
+            _hideLinesButton.Text = Tr.BUTTON_SHOW_LINES;
             HideLinesClicked?.Invoke(this, new HideLinesClickedEventArgs(true));
         }
         else
         {
-            _hideLinesButton.Text = "Hide Lines";
+            _hideLinesButton.Text = Tr.BUTTON_HIDE_LINES;
             HideLinesClicked?.Invoke(this, new HideLinesClickedEventArgs(false));
         }
     }
@@ -816,19 +883,19 @@ public class MainView : Button, IMainViewResources
     public void ChangeOrderType()
     {
         //Options are Market, Pending, Stop Limit, in that order
-        if (_orderTypeButton.Text == "Instant")
+        if (_orderTypeButton.Text == Tr.BUTTON_ORDER_TYPE_INSTANT)
         {
-            _orderTypeButton.Text = "Pending";
+            _orderTypeButton.Text = Tr.BUTTON_ORDER_TYPE_PENDING;
             OrderTypeChanged?.Invoke(this, new OrderTypeChangedEventArgs(OrderType.Pending));
         }
-        else if (_orderTypeButton.Text == "Pending" && !InputDisableStopLimit)
+        else if (_orderTypeButton.Text == Tr.BUTTON_ORDER_TYPE_PENDING && !InputDisableStopLimit)
         {
-            _orderTypeButton.Text = "Stop Limit";
+            _orderTypeButton.Text = Tr.BUTTON_ORDER_TYPE_STOPLIMIT;
             OrderTypeChanged?.Invoke(this, new OrderTypeChangedEventArgs(OrderType.StopLimit));
         }
         else
         {
-            _orderTypeButton.Text = "Instant";
+            _orderTypeButton.Text = Tr.BUTTON_ORDER_TYPE_INSTANT;
             OrderTypeChanged?.Invoke(this, new OrderTypeChangedEventArgs(OrderType.Instant));
         }
     }
@@ -856,9 +923,9 @@ public class MainView : Button, IMainViewResources
 
     public void ChangeDirection()
     {
-        if (_longShortButton.Text == "Long")
+        if (_longShortButton.Text == Tr.BUTTON_LONG)
         {
-            _longShortButton.Text = "Short";
+            _longShortButton.Text = Tr.BUTTON_SHORT;
             
             if (InputShortButtonColor != Color.Transparent)
                 _longShortButton.BackgroundColor = InputShortButtonColor;
@@ -867,7 +934,7 @@ public class MainView : Button, IMainViewResources
         }
         else
         {
-            _longShortButton.Text = "Long";
+            _longShortButton.Text = Tr.BUTTON_LONG;
             
             if (InputLongButtonColor != Color.Transparent)
                 _longShortButton.BackgroundColor = InputLongButtonColor;
@@ -906,6 +973,10 @@ public class MainView : Button, IMainViewResources
     {
         foreach (var tp in model.TakeProfits.List)
         {
+            // An unset (zero) take-profit is not invalid: its part of the trade is opened without a take-profit.
+            if (tp.Price == 0)
+                continue;
+
             if (model.TradeType == TradeType.Buy)
             {
                 if (tp.Price < model.EntryPrice)
@@ -961,7 +1032,7 @@ public class MainView : Button, IMainViewResources
         _atrTakeProfitMultiplierTextBox.IsReadOnly = model.TakeProfits.LockedOnStopLoss;
         _atrTakeProfitMultiplierTextBox.SetValueWithoutTriggeringEvent(model.TakeProfitMultiplier);
         _atrTimeFrameButton.Text = model.GetTimeFrameShortName();
-        _atrCurrentValueTextBlock.Text = $"ATR = {model.GetAtrPips().ToString($"0.{new string('0', 2)}")}";
+        _atrCurrentValueTextBlock.Text = $"{Tr.LABEL_ATR_VALUE} = {model.GetAtrPips().ToString($"0.{new string('0', 2)}")}";
     }
 
     private void UpdatePipValue(IModel model)
@@ -971,7 +1042,8 @@ public class MainView : Button, IMainViewResources
 
         var lots = model.TradeSize.Lots;
         var volume = model.TradeSize.Volume;
-        var pipValueRaw = Symbol.GetPositionPipValue(lots, volume);
+        // When the account currency is the base currency of the symbol, the pip value is at the rate of the stop-loss, as in MT5.
+        var pipValueRaw = Symbol.GetPositionPipValue(lots, volume) * model.StopLossRateFactor();
 
         if (!lots.Is(_pipValueDebugLots, 1e-12) || !volume.Is(_pipValueDebugVolume, 1e-12))
         {
@@ -1010,7 +1082,7 @@ public class MainView : Button, IMainViewResources
         if (_invalidTpTextBox.IsVisible)
             return;
         
-        if (model.TradeSize.RewardRiskRatio.IsNot(model.TradeSize.RewardRiskRatioResult, 0.01) && model.TakeProfits.List[0].Pips != 0)
+        if (model.TradeSize.RewardRiskRatio.IsNot(model.TradeSize.RewardRiskRatioResult, 0.01) && !model.IsAnyTakeProfitNotSet())
         {
             _rewardRiskTextBox.SetValueWithoutTriggeringEvent(model.TradeSize.RewardRiskRatio);
             _rewardRiskTextBox.IsVisible = true;
@@ -1049,7 +1121,7 @@ public class MainView : Button, IMainViewResources
 
     private void UpdateHideShowLines(IModel model)
     {
-        _hideLinesButton.Text = model.HideLines ? "Show Lines" : "Hide Lines";
+        _hideLinesButton.Text = model.HideLines ? Tr.BUTTON_SHOW_LINES : Tr.BUTTON_HIDE_LINES;
     }
 
     private void UpdateAccountValue(IModel model)
@@ -1057,7 +1129,7 @@ public class MainView : Button, IMainViewResources
         if (InputHideAccountSize) 
             return;
         
-        _accountSizeModeButton.Text = GetDescription(model.AccountSize.Mode);
+        _accountSizeModeButton.Text = AccountSizeModeText(model.AccountSize.Mode);
         _accountBalanceTextBox.SetValueWithoutTriggeringEvent(model.AccountSize.Value);
 
         if (model.AccountSize.Mode == AccountSizeMode.Balance)
@@ -1139,7 +1211,35 @@ public class MainView : Button, IMainViewResources
 
     private void UpdateOrderTypeButton(IModel model)
     {
-        _orderTypeButton.Text = model.OrderType.ToString();
+        _orderTypeButton.Text = OrderTypeText(model.OrderType);
+    }
+
+    /// <summary>The text of the order type button in the language of the panel.</summary>
+    private static string OrderTypeText(OrderType orderType)
+    {
+        switch (orderType)
+        {
+            case OrderType.Pending:
+                return Tr.BUTTON_ORDER_TYPE_PENDING;
+            case OrderType.StopLimit:
+                return Tr.BUTTON_ORDER_TYPE_STOPLIMIT;
+            default:
+                return Tr.BUTTON_ORDER_TYPE_INSTANT;
+        }
+    }
+
+    /// <summary>The text of the account size button in the language of the panel.</summary>
+    private static string AccountSizeModeText(AccountSizeMode mode)
+    {
+        switch (mode)
+        {
+            case AccountSizeMode.Equity:
+                return Tr.BUTTON_ACCOUNT_EQUITY;
+            case AccountSizeMode.Balance:
+                return Tr.BUTTON_ACCOUNT_BALANCE;
+            default:
+                return Tr.BUTTON_BALANCE_MINUS_CPR;
+        }
     }
 
     private void UpdateStopPriceIfNeeded(IModel model)
@@ -1149,8 +1249,8 @@ public class MainView : Button, IMainViewResources
             UpdateStopLimitPrecision(model);
 
             _stopPriceTextBlock.Text = model.StopLimitMode == TargetMode.Pips
-                ? "Stop Price (pips)"
-                : "Stop Price";
+                ? Tr.LABEL_STOPPRICE + " (" + Tr.LABEL_TAKEPROFIT_MULTIPLE_POINTS + ")"
+                : Tr.LABEL_STOPPRICE;
 
             _stopLimitPriceTextBox.SetValueWithoutTriggeringEvent(model.StopLimitMode == TargetMode.Pips
                 ? model.StopLimitPips()
@@ -1176,9 +1276,14 @@ public class MainView : Button, IMainViewResources
 
     private void UpdateRiskRewardSection(IModel model)
     {
+        // No reward and no reward/risk ratio while a part of the trade has no take-profit (Model.IsAnyTakeProfitNotSet()).
+        // "Invalid TP" still comes first.
+        var takeProfitNotSet = model.TakeProfits.List[0].Pips == 0 ||
+                               (!IsAnyTakeProfitInvalid(model) && model.IsAnyTakeProfitNotSet());
+
         if (!InputHideMoneyAndPipsValues)
         {
-            if (model.TakeProfits.List[0].Pips == 0)
+            if (takeProfitNotSet)
             {
                 _rewardCashTextBlock.IsVisible = false;
                 _rewardCashTextBox.IsVisible = false;
@@ -1198,7 +1303,7 @@ public class MainView : Button, IMainViewResources
             }
         }
 
-        if (model.TakeProfits.List[0].Pips == 0)
+        if (takeProfitNotSet)
         {
             _rewardRiskTextBlock.IsVisible = false;
             
@@ -1266,6 +1371,13 @@ public class MainView : Button, IMainViewResources
             tpView.TakeProfitTextBox.SetValueWithoutTriggeringEvent(model.TakeProfits.Mode == TargetMode.Price
                 ? takeProfit.Price
                 : takeProfit.Pips);
+
+            // The multiplier of an additional take-profit: its own or the first one times its number (TakeProfits.MultiplierOf()).
+            tpView.MultiplierTextBox?.SetValueWithoutTriggeringEvent(model.TakeProfits.MultiplierOf(index));
+
+            // Under Lock TP, the field of an additional take-profit is read-only, like that of the main one.
+            if (index > 0)
+                tpView.TakeProfitTextBox.IsReadOnly = model.TakeProfits.LockedOnStopLoss;
         }
     }
 
@@ -1378,12 +1490,13 @@ public class MainView : Button, IMainViewResources
 
     private void UpdateLongShortButton(IModel model)
     {
-        _longShortButton.Text = model.TradeType == TradeType.Buy ? "Long" : "Short";
+        _longShortButton.Text = model.TradeType == TradeType.Buy ? Tr.BUTTON_LONG : Tr.BUTTON_SHORT;
     }
 
     public void TrySaveTextBoxesContent()
     {
         _tpLockedMultiplierTextBox.TryValidateText();
+        _tpViews.ForEach(x => x.MultiplierTextBox?.TryValidateText());
         _takeProfitTb.TryValidateText();
         _tpViews.ForEach(x => x.TakeProfitTextBox.TryValidateText());
         _stopLossTb.TryValidateText();
@@ -1410,7 +1523,7 @@ public class MainView : Button, IMainViewResources
 
     private Button MakeSaButton()
     {
-        var button = MakeButton("SA");
+        var button = MakeButton(Tr.CHECKBOX_ATR_SA);
         button.Width = 26;
         button.FontSize = 9;
         button.Padding = 0;
@@ -1507,7 +1620,12 @@ public class MainView : Button, IMainViewResources
         return _resources.MakeButton(text);
     }
 
-    //public KeyMultiplierFeature KeyMultiplierFeature => _resources.KeyMultiplierFeature;
+    public Button MakeCostsButton(WindowActive tab)
+    {
+        return _resources.MakeCostsButton(tab);
+    }
+
+    public double KeyStepMultiplier() => _resources.KeyStepMultiplier();
     public bool InputDarkMode => _resources.InputDarkMode;
     public Color InputLongButtonColor => _resources.InputLongButtonColor;
     public Color InputShortButtonColor => _resources.InputShortButtonColor;

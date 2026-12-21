@@ -1,3 +1,4 @@
+using System;
 using cAlgo.API;
 using cAlgo.API.Internals;
 using cAlgo.Robots.Tools;
@@ -12,14 +13,24 @@ public interface ISwapsViewResources
     CustomStyle CustomStyle { get; }
     bool InputDarkMode { get; }
     double InputFallbackLotSize { get; }
+    Button MakeCostsButton(WindowActive tab);
 }
 
 public class SwapsView : Button, ISwapsViewResources
 {
+    // A year has 360 days for the yearly figures and for a swap in percent per year, as in MT5.
+    private const int DaysInYear = 360;
+
     private readonly ISwapsViewResources _resources;
+    private readonly XTextBoxString _nominalLong;
+    private readonly XTextBoxString _nominalShort;
+    private readonly XTextBoxDouble _dailyLongPerLot;
+    private readonly XTextBoxDouble _dailyShortPerLot;
     private readonly XTextBoxDouble _dailyLongPerPositionSize;
     private readonly XTextBoxDouble _dailyShortPerPositionSize;
     private readonly TextBlock _currencyPerPositionSizeValueTextBox;
+    private readonly XTextBoxDouble _yearlyLongPerLot;
+    private readonly XTextBoxDouble _yearlyShortPerLot;
     private readonly XTextBoxDouble _yearlyLongPerPositionSize;
     private readonly XTextBoxDouble _yearlyShortPerPositionSize;
     private readonly TextBlock _currencyPerPositionSizeYearlyValueTextBox;
@@ -34,17 +45,13 @@ public class SwapsView : Button, ISwapsViewResources
         Content = _grid;
         Width = 400;
         
-        var lotSizeValue = Symbol.LotSize == 0 
-            ? InputFallbackLotSize
-            : Symbol.LotSize;
-
         var row = 0;
 
-        var typeTextBlock = MakeTextBlock("Type:");
+        var typeTextBlock = MakeTextBlock(Tr.LABEL_TYPE + ":");
         
         _grid.AddChild(typeTextBlock, row, 0);
         
-        var typeTextBox = MakeTextBox($"{Symbol.SwapCalculationType}");
+        var typeTextBox = MakeTextBox(SwapTypeText($"{Symbol.SwapCalculationType}"));
         typeTextBox.HorizontalAlignment = HorizontalAlignment.Left;
         typeTextBox.TextAlignment = TextAlignment.Left;
         
@@ -52,11 +59,11 @@ public class SwapsView : Button, ISwapsViewResources
         
         row++;
         
-        var tripleSwapTextBlock = MakeTextBlock("Triple Swap:");
+        var tripleSwapTextBlock = MakeTextBlock(Tr.LABEL_TRIPLE_SWAP + ":");
         
         _grid.AddChild(tripleSwapTextBlock, row, 0);
         
-        var tripleSwapTextBox = MakeTextBox(Symbol.Swap3DaysRollover.ToString());
+        var tripleSwapTextBox = MakeTextBox(WeekdayText(Symbol.Swap3DaysRollover.ToString()));
         tripleSwapTextBox.HorizontalAlignment = HorizontalAlignment.Left;
         tripleSwapTextBox.TextAlignment = TextAlignment.Left;
         
@@ -64,43 +71,44 @@ public class SwapsView : Button, ISwapsViewResources
         
         row++;
         
-        var longTextBlock = MakeTextBlock("Long");
+        var longTextBlock = MakeTextBlock(Tr.BUTTON_LONG);
         
         _grid.AddChild(longTextBlock, row, 1);
         
-        var shortTextBlock = MakeTextBlock("Short");
+        var shortTextBlock = MakeTextBlock(Tr.BUTTON_SHORT);
         
         _grid.AddChild(shortTextBlock, row, 2);
         
         row++;
         
-        var nominalTextBlock = MakeTextBlock("Nominal:");
+        var nominalTextBlock = MakeTextBlock(Tr.LABEL_NOMINAL + ":");
         
         _grid.AddChild(nominalTextBlock, row, 0);
         
-        var longNominalTextBox = MakeTextBox(Symbol.SwapLong.ToString("F"));
+        _nominalLong = MakeTextBox(FormatNominal(Symbol.SwapLong));
         
-        _grid.AddChild(longNominalTextBox, row, 1);
+        _grid.AddChild(_nominalLong, row, 1);
         
-        var shortNominalTextBox = MakeTextBox(Symbol.SwapShort.ToString("F"));
+        _nominalShort = MakeTextBox(FormatNominal(Symbol.SwapShort));
         
-        _grid.AddChild(shortNominalTextBox, row, 2);
+        _grid.AddChild(_nominalShort, row, 2);
         
         row++;
         
-        var dailyTextBlock = MakeTextBlock("Daily:");
+        var dailyTextBlock = MakeTextBlock(Tr.LABEL_DAILY + ":");
         
         _grid.AddChild(dailyTextBlock, row, 0);
         
-        var longDailyTextBox = MakeTextBox((Symbol.SwapLong * Symbol.PipValue * lotSizeValue).ToString("F"));
+        // The figures per lot are filled in Update().
+        _dailyLongPerLot = MakeTextBox(0.0);
         
-        _grid.AddChild(longDailyTextBox, row, 1);
+        _grid.AddChild(_dailyLongPerLot, row, 1);
         
-        var shortDailyTextBox = MakeTextBox((Symbol.SwapShort * Symbol.PipValue * lotSizeValue).ToString("F"));
+        _dailyShortPerLot = MakeTextBox(0.0);
         
-        _grid.AddChild(shortDailyTextBox, row, 2);
+        _grid.AddChild(_dailyShortPerLot, row, 2);
         
-        var currencyPerLotTextBlock = MakeTextBlock($"{Account.Asset.Name} per Lot");
+        var currencyPerLotTextBlock = MakeTextBlock(Account.Asset.Name + " " + Tr.LABEL_PER_LOT);
         
         _grid.AddChild(currencyPerLotTextBlock, row, 3);
         
@@ -115,25 +123,25 @@ public class SwapsView : Button, ISwapsViewResources
         
         _grid.AddChild(_dailyShortPerPositionSize, row, 2);
         
-        _currencyPerPositionSizeValueTextBox = MakeTextBlock($"{Account.Asset.Name} per PS (N/A)");
+        _currencyPerPositionSizeValueTextBox = MakeTextBlock(Account.Asset.Name + " " + Tr.LABEL_PER_PS + " (N/A)");
         
         _grid.AddChild(_currencyPerPositionSizeValueTextBox, row, 3);
         
         row++;
         
-        var yearlyTextBlock = MakeTextBlock("Yearly:");
+        var yearlyTextBlock = MakeTextBlock(Tr.LABEL_YEARLY + ":");
         
         _grid.AddChild(yearlyTextBlock, row, 0);
         
-        var longYearlyTextBox = MakeTextBox($"{Symbol.SwapLong * Symbol.PipValue * lotSizeValue * 360:F2}");
+        _yearlyLongPerLot = MakeTextBox(0.0);
         
-        _grid.AddChild(longYearlyTextBox, row, 1);
+        _grid.AddChild(_yearlyLongPerLot, row, 1);
         
-        var shortYearlyTextBox = MakeTextBox($"{Symbol.SwapShort * Symbol.PipValue * lotSizeValue * 360:F2}");
+        _yearlyShortPerLot = MakeTextBox(0.0);
         
-        _grid.AddChild(shortYearlyTextBox, row, 2);
+        _grid.AddChild(_yearlyShortPerLot, row, 2);
         
-        var currencyPerYearTextBlock = MakeTextBlock($"{Account.Asset.Name} per Lot");
+        var currencyPerYearTextBlock = MakeTextBlock(Account.Asset.Name + " " + Tr.LABEL_PER_LOT);
         
         _grid.AddChild(currencyPerYearTextBlock, row, 3);
         
@@ -148,7 +156,7 @@ public class SwapsView : Button, ISwapsViewResources
         
         _grid.AddChild(_yearlyShortPerPositionSize, row, 2);
         
-        _currencyPerPositionSizeYearlyValueTextBox = MakeTextBlock($"{Account.Asset.Name} per PS (N/A)");
+        _currencyPerPositionSizeYearlyValueTextBox = MakeTextBlock(Account.Asset.Name + " " + Tr.LABEL_PER_PS + " (N/A)");
         
         _grid.AddChild(_currencyPerPositionSizeYearlyValueTextBox, row, 3);
         
@@ -160,6 +168,9 @@ public class SwapsView : Button, ISwapsViewResources
         earnForexTextBlock.ForegroundColor = InputDarkMode ? Color.LightGreen : Color.Green;
         
         _grid.AddChild(earnForexTextBlock, row, 0, 1, 2);
+
+        // The button of the Costs side panel, at the right of the row of the website address.
+        _grid.AddChild(MakeCostsButton(WindowActive.Swaps), row, 2, 1, 2);
         
         for (var i = 0; i < row; i++)
         {
@@ -176,19 +187,110 @@ public class SwapsView : Button, ISwapsViewResources
 
     public void Update(IModel model)
     {
-        //multiplier should be calculated based on the position size
-        //since swaps are valued in pips, we need to estimate the $ value of a pip, times it by the swap value and then by the position size
-        var multiplier = Symbol.SwapCalculationType == SymbolSwapCalculationType.Pips 
-            ? Symbol.PipValue * model.TradeSize.Volume
-            : model.TradeSize.Volume / Symbol.VolumeInUnitsMin;
+        // A broker can change the swap rates, so the nominal values are refreshed too.
+        _nominalLong.SetValueWithoutTriggeringEvent(FormatNominal(Symbol.SwapLong));
+        _nominalShort.SetValueWithoutTriggeringEvent(FormatNominal(Symbol.SwapShort));
 
-        _dailyLongPerPositionSize.SetValueWithoutTriggeringEvent(Symbol.SwapLong * multiplier);
-        _dailyShortPerPositionSize.SetValueWithoutTriggeringEvent(Symbol.SwapShort * multiplier);
-        _currencyPerPositionSizeValueTextBox.Text = $"{Account.Asset.Name} per PS ({model.TradeSize.Lots:F2})";
+        // Per lot. Calculated here because a swap in percent follows the price.
+        var lotVolume = Symbol.LotSize == 0
+            ? InputFallbackLotSize
+            : Symbol.LotSize;
+        var dailyLongPerLot = DailySwap(Symbol.SwapLong, lotVolume, model.EntryPrice);
+        var dailyShortPerLot = DailySwap(Symbol.SwapShort, lotVolume, model.EntryPrice);
 
-        _yearlyLongPerPositionSize.SetValueWithoutTriggeringEvent(Symbol.SwapLong * 360 * multiplier);
-        _yearlyShortPerPositionSize.SetValueWithoutTriggeringEvent(Symbol.SwapShort * 360 * multiplier);
-        _currencyPerPositionSizeYearlyValueTextBox.Text = $"{Account.Asset.Name} per PS ({model.TradeSize.Lots:F2})";
+        _dailyLongPerLot.SetValueWithoutTriggeringEvent(dailyLongPerLot);
+        _dailyShortPerLot.SetValueWithoutTriggeringEvent(dailyShortPerLot);
+        _yearlyLongPerLot.SetValueWithoutTriggeringEvent(dailyLongPerLot * DaysInYear);
+        _yearlyShortPerLot.SetValueWithoutTriggeringEvent(dailyShortPerLot * DaysInYear);
+
+        // Per position size.
+        var dailyLongPerPositionSize = DailySwap(Symbol.SwapLong, model.TradeSize.Volume, model.EntryPrice);
+        var dailyShortPerPositionSize = DailySwap(Symbol.SwapShort, model.TradeSize.Volume, model.EntryPrice);
+
+        _dailyLongPerPositionSize.SetValueWithoutTriggeringEvent(dailyLongPerPositionSize);
+        _dailyShortPerPositionSize.SetValueWithoutTriggeringEvent(dailyShortPerPositionSize);
+        // The position size with the decimal places of the volume step.
+        var positionSize = model.TradeSize.Lots.ToString("F" + model.LotsDigits());
+        _currencyPerPositionSizeValueTextBox.Text = Account.Asset.Name + " " + Tr.LABEL_PER_PS + " (" + positionSize + ")";
+
+        _yearlyLongPerPositionSize.SetValueWithoutTriggeringEvent(dailyLongPerPositionSize * DaysInYear);
+        _yearlyShortPerPositionSize.SetValueWithoutTriggeringEvent(dailyShortPerPositionSize * DaysInYear);
+        _currencyPerPositionSizeYearlyValueTextBox.Text = Account.Asset.Name + " " + Tr.LABEL_PER_PS + " (" + positionSize + ")";
+    }
+
+    /// <summary>
+    /// The swap of one night for a volume in units, in the account currency, by the swap type of the symbol:
+    /// - Pips: the swap is a number of pips.
+    /// - Points: the swap is a number of points (ticks).
+    /// - Percentage: the swap is percent per year of the position's value at the entry price, with 360 days in a year.
+    /// </summary>
+    /// <param name="swap">Symbol.SwapLong or Symbol.SwapShort</param>
+    /// <param name="volume">Volume in units: one lot or the position size.</param>
+    /// <param name="price">The entry price of the planned trade.</param>
+    private double DailySwap(double swap, double volume, double price)
+    {
+        // The value of a price move of 1.0 for one unit of volume, in the account currency.
+        var unitValue = Symbol.PipSize > 0
+            ? Symbol.PipValue / Symbol.PipSize
+            : 0;
+
+        switch (Symbol.SwapCalculationType)
+        {
+            case SymbolSwapCalculationType.Pips:
+                return swap * Symbol.PipValue * volume;
+            case SymbolSwapCalculationType.Points:
+                return swap * Symbol.TickSize * unitValue * volume;
+            case SymbolSwapCalculationType.Percentage:
+                return swap / 100 / DaysInYear * volume * price * unitValue;
+            default:
+                return 0;
+        }
+    }
+
+    /// <summary>Formats the nominal swap with the decimals it has, four at most, as in MT5.</summary>
+    private static string FormatNominal(double swap)
+    {
+        return swap.ToString("F" + Math.Min(4, BotTools.CountDecimals(swap)));
+    }
+
+    /// <summary>The swap type in the language of the panel; an unknown name is shown as it comes.</summary>
+    private static string SwapTypeText(string name)
+    {
+        switch (name)
+        {
+            case "Pips":
+                return Tr.LABEL_POINTS;
+            case "Points":
+                return Tr.CT_SWAP_TYPE_POINTS;
+            case "Percentage":
+                return Tr.CT_SWAP_TYPE_PERCENTAGE;
+            default:
+                return name;
+        }
+    }
+
+    /// <summary>The day of the triple swap in the language of the panel; an unknown name is shown as it comes.</summary>
+    private static string WeekdayText(string name)
+    {
+        switch (name)
+        {
+            case "Sunday":
+                return Tr.EDIT_WEEKDAY_SUNDAY;
+            case "Monday":
+                return Tr.EDIT_WEEKDAY_MONDAY;
+            case "Tuesday":
+                return Tr.EDIT_WEEKDAY_TUESDAY;
+            case "Wednesday":
+                return Tr.EDIT_WEEKDAY_WEDNESDAY;
+            case "Thursday":
+                return Tr.EDIT_WEEKDAY_THURSDAY;
+            case "Friday":
+                return Tr.EDIT_WEEKDAY_FRIDAY;
+            case "Saturday":
+                return Tr.EDIT_WEEKDAY_SATURDAY;
+            default:
+                return name;
+        }
     }
 
     private TextBlock MakeTextBlock(string text) =>
@@ -254,4 +356,5 @@ public class SwapsView : Button, ISwapsViewResources
     public CustomStyle CustomStyle => _resources.CustomStyle;
     public bool InputDarkMode => _resources.InputDarkMode;
     public double InputFallbackLotSize => _resources.InputFallbackLotSize;
+    public Button MakeCostsButton(WindowActive tab) => _resources.MakeCostsButton(tab);
 }

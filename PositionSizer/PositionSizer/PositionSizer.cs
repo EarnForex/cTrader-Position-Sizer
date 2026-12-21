@@ -1,11 +1,53 @@
+// -------------------------------------------------------------------------------
+//   Calculates risk-based position size for your account.
+//   Allows trade execution based the calculation results.
+//   WARNING: No warranty. This EA is offered "as is". Use at your own risk.
+//   Note: Pressing Shift+T will open a trade.
+//   
+//   Version 1.30
+//   Copyright 2024-2026, EarnForex.com
+//   https://www.earnforex.com/ctrader-robots/cTrader-Position-Sizer/
+// -------------------------------------------------------------------------------
+
+// The language for the names, the groups, and the descriptions of the input parameters.
+// Uncomment the line with the chosen language and re-compile.
+//#define INPUTS_IN_ARABIC
+//#define INPUTS_IN_CHINESE_SIMPLIFIED
+//#define INPUTS_IN_CHINESE_TRADITIONAL
+//#define INPUTS_IN_JAPANESE
+//#define INPUTS_IN_PORTUGUESE
+//#define INPUTS_IN_RUSSIAN
+//#define INPUTS_IN_SPANISH
+//#define INPUTS_IN_UKRAINIAN
+
+// Nothing to change below.
+// L is the class with the input texts of the chosen language ("global using").
+#if INPUTS_IN_ARABIC
+global using L = cAlgo.Robots.InputsArabic;
+#elif INPUTS_IN_CHINESE_SIMPLIFIED
+global using L = cAlgo.Robots.InputsChineseSimplified;
+#elif INPUTS_IN_CHINESE_TRADITIONAL
+global using L = cAlgo.Robots.InputsChineseTraditional;
+#elif INPUTS_IN_JAPANESE
+global using L = cAlgo.Robots.InputsJapanese;
+#elif INPUTS_IN_PORTUGUESE
+global using L = cAlgo.Robots.InputsPortuguese;
+#elif INPUTS_IN_RUSSIAN
+global using L = cAlgo.Robots.InputsRussian;
+#elif INPUTS_IN_SPANISH
+global using L = cAlgo.Robots.InputsSpanish;
+#elif INPUTS_IN_UKRAINIAN
+global using L = cAlgo.Robots.InputsUkrainian;
+#else
+global using L = cAlgo.Robots.InputsEnglish;
+#endif
+
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using cAlgo.API;
-using cAlgo.API.Collections;
-using cAlgo.API.Indicators;
 using cAlgo.API.Internals;
 using cAlgo.Robots.RiskManagers;
 using cAlgo.Robots.Tools;
@@ -34,7 +76,6 @@ public partial class PositionSizer : Robot,
     IModelResources,
     IBreakEvenResources,
     ITrailingStopResources
-    //IKeyMultiplierFeature
 {
     public SetupWindowView SetupWindowView { get; private set; }
     public event EventHandler TimerEvent;
@@ -42,32 +83,91 @@ public partial class PositionSizer : Robot,
     /// <summary>Fired from OnTick() so tick updates keep working after PC sleep/wake (Symbol.Tick does not).</summary>
     public event EventHandler<PositionSizerTickEventArgs> TickEvent;
     public IModel Model { get; set; }
-    public const string Version = "v1.29";
+    public const string Version = "v1.30";
     public CustomStyle CustomStyle { get; private set; }
     public BreakEven BreakEven { get; private set; }
     public TrailingStop TrailingStop { get; private set; }
     public int IndexForLabelReference { get; set; }
     private readonly List<IRiskManager> _riskManagers = new();
-    private List<string> _changedProperties;
+    // The inputs that differ from those of the previous start.
+    // Empty when the previous ones are not known.
+    private List<string> _changedProperties = new();
+    // The "TP Multiplier(s) for SL Value" input as it was at the last start.
+    private string _previousTakeProfitMultipliersInput;
     private string _fileTag;
+    // The name of the settings file in the local storage ("Settings File").
+    // Empty when the state is that of this instance.
+    private string _settingsFileName = string.Empty;
+    // A settings file problem to show to the user once the panel is up; null when none.
+    private string _settingsFileProblem;
+    // The settings file gave nothing at the start and has not been written since.
+    // cTrader does not say whether it is missing or unreadable.
+    private bool _settingsFilePending;
+    // When a pending settings file may be written (Environment.TickCount64).
+    private long _settingsFileHoldUntil = long.MaxValue;
+    private const int SettingsFileHoldMilliseconds = 3000;
+    // The state is no longer saved in this run because the settings file cannot be used.
+    private bool _stateSavingStopped;
     public string CleanBrokerName {get; private set;}
-    // ReSharper disable once GrammarMistakeInComment
-    //public KeyMultiplierFeature KeyMultiplierFeature { get; private set; }
+    /// <summary>
+    /// Ctrl and Shift multipliers for the +/- buttons.
+    /// Null while the multipliers are off (UseKeyMultipliers).
+    /// </summary>
+    public KeyMultiplierFeature KeyMultiplierFeature { get; private set; }
 
     /// <summary>
     /// Used for KeepPanelAsIs
     /// Need a way to know if the symbol has changed
+    /// Also used with a settings file.
     /// </summary>
     private bool _symbolHasChanged;
 
     public const int ControlHeight = 26;
 
+    /// <summary>
+    /// Debugging aid: with true, the log gets a workload line every WorkloadLogSeconds.
+    /// It shows how long ticks, timer events, and order events took.
+    /// Not a const, to avoid an unreachable code warning.
+    /// </summary>
+    private static readonly bool LogWorkload = false;
+    private const int WorkloadLogSeconds = 5;
+
+    /// <summary>
+    /// Debugging aid: with true, opening the Risk tab logs the inputs of the portfolio calculation.
+    /// Not a const, to avoid an unreachable code warning.
+    /// </summary>
+    private static readonly bool LogPortfolioInputs = false;
+
+    // Workload log: the start of the period and of the last timer event, then the figures of the period.
+    private long _workloadPeriodStart;
+    private long _workloadLastTimerStart;
+    private int _workloadTicks;
+    private int _workloadTimerEvents;
+    private double _workloadTickMs;
+    private double _workloadTimerMs;
+    private double _workloadLongestMs;
+    private double _workloadLongestTimerGapMs;
+    // The part of the longest gap spent outside ticks and timer events, and the time spent in them since the last timer event.
+    private double _workloadLongestGapOutsideMs;
+    private double _workloadBusyMs;
+    // The parts of the current timer event and of the slowest one of the period.
+    private readonly StringBuilder _workloadParts = new StringBuilder();
+    private string _workloadSlowestParts = "";
+    private double _workloadSlowestTimerMs;
+    // Order events handled in the period: count, total time, and the longest.
+    private int _workloadOrderEvents;
+    private double _workloadOrderEventMs;
+    private double _workloadLongestOrderEventMs;
+
     protected override void OnStart()
     {
+        // Load the texts in the language of the Language input before anything is shown or logged.
+        Tr.Load(InputLanguage);
+
         if (Symbol.LotSize == 0)
         {
-            var msgText = $"This symbol reports zero lot size. Using the Fallback Lot Size value {InputFallbackLotSize}. Commission and swap calculation may be incorrect.";
-            MessageBox.Show(msgText, "Warning!", MessageBoxButton.OK, MessageBoxImage.Warning);
+            var msgText = string.Format(Tr.CT_MESSAGE_ZERO_LOT_SIZE, InputFallbackLotSize);
+            MessageBox.Show(msgText, Tr.CT_CAPTION_WARNING + "!", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         
         //System.Diagnostics.Debugger.Launch();
@@ -85,13 +185,163 @@ public partial class PositionSizer : Robot,
 
     protected override void OnTick()
     {
+        var started = LogWorkload ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+
         TickEvent?.Invoke(this, new PositionSizerTickEventArgs(Symbol.Bid, Symbol.Ask, Server.Time));
         _riskManagers.ForEach(rm => rm.Check());
+
+        if (LogWorkload)
+            NoteWorkload(started, false);
     }
 
     protected override void OnTimer()
     {
+        var started = LogWorkload ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+
+        if (LogWorkload)
+            _workloadParts.Clear();
+
         OnTimerEvent();
+
+        if (LogWorkload)
+            NoteWorkload(started, true);
+    }
+
+    /// <summary>LogWorkload: records a handled tick or timer event and writes the log line when the period is over.</summary>
+    private void NoteWorkload(long started, bool isTimerEvent)
+    {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var milliseconds = WorkloadMilliseconds(started, now);
+
+        if (isTimerEvent)
+        {
+            _workloadTimerEvents++;
+            _workloadTimerMs += milliseconds;
+
+            if (_workloadLastTimerStart != 0)
+            {
+                var timerGapMs = WorkloadMilliseconds(_workloadLastTimerStart, started);
+
+                if (timerGapMs > _workloadLongestTimerGapMs)
+                {
+                    _workloadLongestTimerGapMs = timerGapMs;
+                    // Less the time spent in ticks and timer events.
+                    _workloadLongestGapOutsideMs = Math.Max(0, timerGapMs - _workloadBusyMs);
+                }
+            }
+
+            _workloadLastTimerStart = started;
+            _workloadBusyMs = milliseconds;
+
+            if (milliseconds > _workloadSlowestTimerMs)
+            {
+                _workloadSlowestTimerMs = milliseconds;
+                _workloadSlowestParts = _workloadParts.ToString();
+            }
+        }
+        else
+        {
+            _workloadTicks++;
+            _workloadTickMs += milliseconds;
+            _workloadBusyMs += milliseconds;
+        }
+
+        _workloadLongestMs = Math.Max(_workloadLongestMs, milliseconds);
+
+        if (_workloadPeriodStart == 0)
+        {
+            _workloadPeriodStart = now;
+            return;
+        }
+
+        var periodMs = WorkloadMilliseconds(_workloadPeriodStart, now);
+
+        if (periodMs < WorkloadLogSeconds * 1000)
+            return;
+
+        Print($"Workload of the last {periodMs / 1000:F1} s: {_workloadTicks} ticks handled in {_workloadTickMs:F0} ms, "
+              + $"{_workloadTimerEvents} timer events in {_workloadTimerMs:F0} ms; the longest of them took {_workloadLongestMs:F0} ms; "
+              + $"the longest time from one timer event to the next was {_workloadLongestTimerGapMs:F0} ms, "
+              + $"{_workloadLongestGapOutsideMs:F0} ms of it outside the ticks and timer events of the robot "
+              + $"({InputRefreshMilliseconds} ms while the robot keeps up).");
+
+        if (_workloadSlowestParts.Length > 0)
+            Print($"Slowest timer event of that time, {_workloadSlowestTimerMs:F0} ms: {_workloadSlowestParts}.");
+
+        var portfolioReport = Model?.TakePortfolioWalkReport();
+
+        if (!string.IsNullOrEmpty(portfolioReport))
+            Print($"Portfolio risk in that time: {portfolioReport}.");
+
+        if (_workloadOrderEvents > 0)
+            Print($"Position and order events of that time: {_workloadOrderEvents} handled in {_workloadOrderEventMs:F0} ms, the longest of them {_workloadLongestOrderEventMs:F0} ms.");
+
+        _workloadPeriodStart = now;
+        _workloadTicks = 0;
+        _workloadTimerEvents = 0;
+        _workloadTickMs = 0;
+        _workloadTimerMs = 0;
+        _workloadLongestMs = 0;
+        _workloadLongestTimerGapMs = 0;
+        _workloadLongestGapOutsideMs = 0;
+        _workloadSlowestParts = "";
+        _workloadSlowestTimerMs = 0;
+        _workloadOrderEvents = 0;
+        _workloadOrderEventMs = 0;
+        _workloadLongestOrderEventMs = 0;
+    }
+
+    /// <summary>LogWorkload: the start time of a timer event part; zero when nothing is logged.</summary>
+    private long WorkloadPartStart()
+    {
+        return LogWorkload ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+    }
+
+    /// <summary>LogWorkload: records a finished timer event part and returns the start time of the next one.</summary>
+    private long NoteWorkloadPart(string name, long started)
+    {
+        if (!LogWorkload)
+            return 0;
+
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        if (_workloadParts.Length > 0)
+            _workloadParts.Append(", ");
+
+        _workloadParts.Append(name).Append(' ').Append(WorkloadMilliseconds(started, now).ToString("F0"));
+
+        return now;
+    }
+
+    /// <summary>LogWorkload: records a handled order event that started at the given time.</summary>
+    private void NoteWorkloadOrderEvent(long started)
+    {
+        if (!LogWorkload)
+            return;
+
+        var milliseconds = WorkloadMilliseconds(started, System.Diagnostics.Stopwatch.GetTimestamp());
+
+        _workloadOrderEvents++;
+        _workloadOrderEventMs += milliseconds;
+        _workloadLongestOrderEventMs = Math.Max(_workloadLongestOrderEventMs, milliseconds);
+    }
+
+    /// <summary>LogPortfolioInputs: logs what the portfolio of the Risk tab is calculated from.</summary>
+    private void LogPortfolioInputsNow()
+    {
+        if (!LogPortfolioInputs)
+            return;
+
+        foreach (var line in Model.DescribePortfolio().Split('\n'))
+        {
+            if (line.Length > 0)
+                Print(line);
+        }
+    }
+
+    private static double WorkloadMilliseconds(long startTimestamp, long endTimestamp)
+    {
+        return (endTimestamp - startTimestamp) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
     }
 
     protected override void OnStop()
@@ -108,6 +358,10 @@ public partial class PositionSizer : Robot,
 
     protected override void OnException(Exception exception)
     {
+        // A local storage error is not a failure of the robot: it is logged or shown in a message.
+        if (HandleLocalStorageError(exception))
+            return;
+
         Print("Message ", exception.Message);
         Print("Stack Trace", exception.StackTrace);
         
@@ -133,7 +387,26 @@ public partial class PositionSizer : Robot,
 
     protected virtual void OnTimerEvent()
     {
-        TimerEvent?.Invoke(this, EventArgs.Empty);
+        if (!LogWorkload)
+        {
+            TimerEvent?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        // LogWorkload: the same handlers, one by one, each timed.
+        var handlers = TimerEvent?.GetInvocationList();
+
+        if (handlers == null)
+            return;
+
+        foreach (var handler in handlers)
+        {
+            var handlerStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+
+            ((EventHandler)handler).Invoke(this, EventArgs.Empty);
+
+            NoteWorkloadPart(handler.Target?.GetType().Name ?? "handler", handlerStarted);
+        }
     }
 
     protected virtual void OnStopEvent()
@@ -166,19 +439,25 @@ public partial class PositionSizer : Robot,
         SetBrokerName();
         SetFileTag();
         ProcessOldAndNewParametersIfNeeded();
+        SetSettingsFile();
         SetIndexForLabels();
         SetStyles();
         SetLogger();
-        //SetKeyMultiplier();
+        SetKeyMultiplier();
         
         Model = LoggingProxy<IModel>.Create(new Model(this));
         
-        var storageModel = LocalStorage.GetObject<Model>($"{CleanBrokerName}-model{_fileTag}", LocalStorageScope.Instance);
+        var storageModel = LoadSavedModel();
+
+        // A settings file is shared by all symbols, so it is handled as "Keep Panel As Is".
+        if (UsesSettingsFile)
+            InputSymbolChangeAction = SymbolChangeAction.KeepPanelAsIs;
         
         Model.Version = Version;
         Model.SymbolName = SymbolName.Replace(" ", "");
         
         var canImplementModel = CanImplementModelOrPropertyChange(storageModel);
+        ReportSettingsFile(storageModel);
 
         if (canImplementModel)
             storageModel.SetResources(this);
@@ -195,14 +474,20 @@ public partial class PositionSizer : Robot,
         Model.HideLines = canImplementModel && !_changedProperties.Contains("InputShowLinesByDefault")
             ? storageModel.HideLines
             : !InputShowLinesByDefault;
+
+        // The Costs side panel is shown as it was left, unless the "Show Costs Panel" input has changed.
+        Model.ShowCostsPanel = canImplementModel && !_changedProperties.Contains("InputShowCostsPanel")
+            ? storageModel.ShowCostsPanel
+            : InputShowCostsPanel;
         
         SetLastKnownState(canImplementModel, storageModel);
         SetTakeProfits(canImplementModel, storageModel);
+        KeepOneTakeProfitOnNettedAccount();
         SetStopLoss(canImplementModel, storageModel);
         SetStopLimitPrice(canImplementModel, storageModel);
         SetTradeSize(canImplementModel, storageModel);
-        SetBreakevenManager(canImplementModel, storageModel);
-        SetTrailingStopManager(canImplementModel, storageModel);
+        SetBreakevenManager();
+        SetTrailingStopManager();
         
         Model.Label = canImplementModel && !_changedProperties.Contains("InputLabel")
             ? storageModel.Label
@@ -244,14 +529,15 @@ public partial class PositionSizer : Robot,
                 ? storageModel.MaxMarginPercentage
                 : InputMaxMarginPercentage;
         
+        // Both inputs are in lots.
         Model.MaxLotsTotal = canImplementModel && !_changedProperties.Contains("InputMaxPositionSizeTotalForTradingTab")
             ? storageModel.MaxLotsTotal
-            : Symbol.QuantityToVolumeInUnits(InputMaxPositionSizeTotalForTradingTab);
+            : InputMaxPositionSizeTotalForTradingTab;
         
         Model.MaxLotsPerSymbol =
             canImplementModel && !_changedProperties.Contains("InputMaxPositionSizePerSymbolForTradingTab")
                 ? storageModel.MaxLotsPerSymbol
-                : Symbol.QuantityToVolumeInUnits(InputMaxPositionSizePerSymbolForTradingTab);
+                : InputMaxPositionSizePerSymbolForTradingTab;
         
         Model.SubtractOpenPositionsVolume = canImplementModel && !_changedProperties.Contains("InputSubtractOpv")
             ? storageModel.SubtractOpenPositionsVolume
@@ -366,13 +652,25 @@ public partial class PositionSizer : Robot,
         else
             Model.RefreshCommissionPipsExtra();
 
-        if (InputUseLastSavedSettings && RunningMode == RunningMode.RealTime)
+        if (SavesState)
         {
             StopEvent += (_, _) =>
             {
-                Print($"Stop Event Fired...");
-                LocalStorage.SetObject($"{CleanBrokerName}-model{_fileTag}", Model, LocalStorageScope.Instance);
-                LocalStorage.Flush(LocalStorageScope.Instance);
+                //Print($"Stop Event Fired...");
+                // Not when the settings file cannot be used or is still pending, see MaySaveState().
+                if (!MaySaveState())
+                    return;
+
+                // A failure here must not interrupt the stop.
+                try
+                {
+                    SaveState();
+                    FlushState();
+                }
+                catch (Exception exception)
+                {
+                    Print(string.Format(Tr.CT_LOG_STATE_NOT_SAVED, exception.Message));
+                }
             };
         }
 
@@ -384,12 +682,277 @@ public partial class PositionSizer : Robot,
         
         StartPresenter();
         Timer.Start(TimeSpan.FromMilliseconds(InputRefreshMilliseconds));
+
+        // Last, because a message box is modal.
+        ShowHotkeyProblems();
+        ShowSettingsFileProblem();
+
+        // The start-up is over: start the wait for a settings file error from cTrader, see MaySaveState().
+        _settingsFileHoldUntil = Environment.TickCount64 + SettingsFileHoldMilliseconds;
     }
 
-    // private void SetKeyMultiplier()
-    // {
-    //     KeyMultiplierFeature = new KeyMultiplierFeature(this);
-    // }
+    /// <summary>The state of the panel is kept for the next start: "Use Last Saved Settings" is on and the robot runs live.</summary>
+    private bool SavesState => InputUseLastSavedSettings && RunningMode == RunningMode.RealTime;
+
+    /// <summary>The state of the panel is read from and saved to a settings file ("Settings File").</summary>
+    private bool UsesSettingsFile => _settingsFileName.Length > 0;
+
+    /// <summary>
+    /// Puts the model into the local storage of this instance or, with a settings file, into the shared one.
+    /// Call only when MaySaveState() allows it.
+    /// </summary>
+    private void SaveState()
+    {
+        if (!UsesSettingsFile)
+        {
+            LocalStorage.SetObject($"{CleanBrokerName}-model{_fileTag}", Model, LocalStorageScope.Instance);
+            return;
+        }
+
+        LocalStorage.SetObject(_settingsFileName, Model, LocalStorageScope.Type);
+
+        // The first save of a pending settings file: from here on, the file is this robot's own.
+        if (_settingsFilePending)
+            Print(string.Format(Tr.CT_LOG_SETTINGS_FILE_CREATED, _settingsFileName));
+
+        _settingsFilePending = false;
+    }
+
+    /// <summary>
+    /// Whether the state of the panel may be saved now.
+    /// Not when the settings file cannot be used.
+    /// Not while a pending settings file may still turn out to be unreadable (SettingsFileHoldMilliseconds).
+    /// </summary>
+    private bool MaySaveState()
+    {
+        if (_stateSavingStopped)
+            return false;
+
+        return !_settingsFilePending || Environment.TickCount64 >= _settingsFileHoldUntil;
+    }
+
+    /// <summary>Makes cTrader write the saved state to disk at once.</summary>
+    private void FlushState()
+    {
+        LocalStorage.Flush(UsesSettingsFile ? LocalStorageScope.Type : LocalStorageScope.Instance);
+    }
+
+    /// <summary>
+    /// "Settings File", as in MT5: the state of the panel is read from and saved to a named file.
+    /// The file is in the local storage shared by all instances of the robot (LocalStorageScope.Type).
+    /// Used only when the state is kept at all (SavesState).
+    /// </summary>
+    private void SetSettingsFile()
+    {
+        _settingsFileName = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(InputSettingsFile))
+            return;
+
+        if (!SavesState)
+        {
+            Print(string.Format(Tr.CT_LOG_SETTINGS_FILE_NOT_USED, InputSettingsFile.Trim(), NameOfUseLastSavedSettingsInput));
+            return;
+        }
+
+        _settingsFileName = CleanSettingsFileName(InputSettingsFile);
+
+        if (UsesSettingsFile)
+            return;
+
+        _settingsFileProblem = string.Format(Tr.CT_MESSAGE_SETTINGS_FILE_NAME, InputSettingsFile.Trim());
+        Print(_settingsFileProblem);
+    }
+
+    /// <summary>
+    /// The settings file name as given to the local storage: without ".json", with only Latin letters, digits, spaces, and hyphens.
+    /// Empty when no letter or digit is left.
+    /// </summary>
+    public static string CleanSettingsFileName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return string.Empty;
+
+        var cleaned = name.Trim();
+
+        if (cleaned.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            cleaned = cleaned.Substring(0, cleaned.Length - ".json".Length);
+
+        cleaned = Regex.Replace(cleaned, "[^a-zA-Z0-9 -]", "").Trim();
+
+        return Regex.IsMatch(cleaned, "[a-zA-Z0-9]") ? cleaned : string.Empty;
+    }
+
+    /// <summary>
+    /// The saved state: from the settings file when there is one, otherwise from this instance.
+    /// Null when nothing has been saved or when the settings file cannot be used.
+    /// A file that cTrader cannot read also comes back as null and stays pending (_settingsFilePending).
+    /// </summary>
+    private Model LoadSavedModel()
+    {
+        if (!UsesSettingsFile)
+            return LocalStorage.GetObject<Model>($"{CleanBrokerName}-model{_fileTag}", LocalStorageScope.Instance);
+
+        // Set before the file is read, so that an early error is attributed to this file.
+        _settingsFilePending = true;
+
+        try
+        {
+            var fromFile = LocalStorage.GetObject<Model>(_settingsFileName, LocalStorageScope.Type);
+
+            // Nothing: a missing or unreadable file. It stays pending.
+            if (fromFile == null)
+                return null;
+
+            _settingsFilePending = false;
+
+            if (IsCompleteState(fromFile))
+                return fromFile;
+        }
+        catch (Exception exception)
+        {
+            // In case cTrader throws after all.
+            RejectSettingsFile(string.Format(Tr.CT_MESSAGE_SETTINGS_FILE_UNREADABLE, exception.Message.TrimEnd('.', ' ')));
+            return null;
+        }
+
+        RejectSettingsFile(Tr.CT_MESSAGE_SETTINGS_FILE_INCOMPLETE);
+        return null;
+    }
+
+    /// <summary>
+    /// The settings file cannot be used: it is unreadable or incomplete.
+    /// The file is left as it is, and the state of the panel is not saved in this run.
+    /// The problem is logged at once and shown when the panel is up (ShowSettingsFileProblem()).
+    /// </summary>
+    private void RejectSettingsFile(string reason)
+    {
+        if (_stateSavingStopped)
+            return;
+
+        _settingsFileProblem = string.Format(Tr.CT_MESSAGE_SETTINGS_FILE_REJECTED, _settingsFileName, reason, NameOfSettingsFileInput);
+        _settingsFilePending = false;
+        _stateSavingStopped = true;
+        _settingsFileName = string.Empty;
+
+        Print(_settingsFileProblem);
+    }
+
+    /// <summary>
+    /// Handles a local storage error that cTrader passes to OnException() as a LocalStorageException.
+    /// While the settings file is pending, the error is attributed to it, see RejectSettingsFile().
+    /// Any other local storage error is only logged.
+    /// Returns true when the exception has been handled.
+    /// </summary>
+    private bool HandleLocalStorageError(Exception exception)
+    {
+        if (!IsLocalStorageError(exception))
+            return false;
+
+        if (_settingsFilePending)
+        {
+            RejectSettingsFile(string.Format(Tr.CT_MESSAGE_SETTINGS_FILE_UNREADABLE, exception.Message.TrimEnd('.', ' ')));
+            return true;
+        }
+
+        Print(string.Format(Tr.CT_LOG_LOCAL_STORAGE_ERROR, exception.GetType().Name, exception.Message));
+        return true;
+    }
+
+    /// <summary>
+    /// Whether an exception is a local storage error (LocalStorageException).
+    /// Detected by class name or by a message of the JSON reader.
+    /// </summary>
+    private static bool IsLocalStorageError(Exception exception)
+    {
+        for (var current = exception; current != null; current = current.InnerException)
+        {
+            if (current.GetType().Name == "LocalStorageException")
+                return true;
+
+            var message = current.Message ?? string.Empty;
+
+            if (message.Contains("deserializ", StringComparison.OrdinalIgnoreCase)
+                || Regex.IsMatch(message, @"line \d+, position \d+"))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether a state read from a settings file has all the parts that the start-up needs.</summary>
+    private static bool IsCompleteState(Model state)
+    {
+        return state.LastKnownState != null
+               && state.AccountSize != null
+               && state.TradeSize != null
+               && state.StopLoss != null
+               && state.StopLoss.Pips > 0
+               && state.TakeProfits != null
+               && state.TakeProfits.List != null
+               && state.TakeProfits.List.Count > 0
+               && state.TakeProfits.List.All(takeProfit => takeProfit != null)
+               && state.CurrentPortfolio != null
+               && state.PotentialPortfolio != null;
+    }
+
+    /// <summary>Logs whether the settings file gave a state, and which version and symbol saved it.</summary>
+    private void ReportSettingsFile(IModel storageModel)
+    {
+        if (!UsesSettingsFile)
+            return;
+
+        // Nothing came back: the file is missing or unreadable, see LoadSavedModel().
+        if (storageModel == null)
+        {
+            Print(string.Format(Tr.CT_LOG_SETTINGS_FILE_NOTHING_LOADED, _settingsFileName, SettingsFileHoldMilliseconds / 1000));
+            return;
+        }
+
+        var otherSymbol = _symbolHasChanged
+            ? " " + Tr.CT_LOG_SETTINGS_FILE_OTHER_SYMBOL
+            : string.Empty;
+
+        Print(string.Format(Tr.CT_LOG_SETTINGS_FILE_LOADED, _settingsFileName, storageModel.Version, storageModel.SymbolName) + otherSymbol);
+    }
+
+    /// <summary>
+    /// Shows a message box that says why the settings file is not in use.
+    /// Called when the panel is up and on every timer event; a problem is shown once.
+    /// </summary>
+    private void ShowSettingsFileProblem()
+    {
+        if (_settingsFileProblem == null)
+            return;
+
+        // Taken before the message box opens, so that it is shown once.
+        var problem = _settingsFileProblem;
+        _settingsFileProblem = null;
+
+        MessageBox.Show(problem, Tr.CT_CAPTION_WARNING, MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    /// <summary>
+    /// Whether Ctrl and Shift multiply the step of the +/- buttons by 10, 100, and 1000, as in MT5.
+    /// Off: it does not work as of cTrader 5.10.37, which does not report held keys on a button click.
+    /// Not a const, to avoid an unreachable code warning.
+    /// </summary>
+    private static readonly bool UseKeyMultipliers = false;
+
+    private void SetKeyMultiplier()
+    {
+        if (UseKeyMultipliers)
+            KeyMultiplierFeature = new KeyMultiplierFeature(Chart);
+    }
+
+    /// <summary>
+    /// The number of steps that a +/- button click changes its value by.
+    /// Always one while the multipliers are off (UseKeyMultipliers).
+    /// </summary>
+    public double KeyStepMultiplier()
+    {
+        return KeyMultiplierFeature?.MultiplierForClick() ?? 1;
+    }
     
     public static string CleanName(string fileName)
     {
@@ -421,6 +984,11 @@ public partial class PositionSizer : Robot,
                 ? InputAtrCandle
                 : storageModel.AtrCandle;
 
+            // The timeframe first, then the indicator.
+            Model.AtrTimeFrame = _changedProperties.Contains("InputAtrTimeFrame") || storageModel.AtrTimeFrame == null || (_changedProperties.Contains("InputShowAtrOptions") && InputShowAtrOptions)
+                ? new SerializableTimeFrame().FromTimeFrame(InputAtrTimeFrame)
+                : storageModel.AtrTimeFrame;
+
             var bars = Model.AtrTimeFrame != null 
                 ? MarketData.GetBars(Model.AtrTimeFrame.ToTimeFrame())
                 : MarketData.GetBars(InputAtrTimeFrame);
@@ -446,10 +1014,6 @@ public partial class PositionSizer : Robot,
                 Model.TakeProfitMultiplier = InputDefaultAtrMultiplierTakeProfit;
             else
                 Model.TakeProfitMultiplier = storageModel.TakeProfitMultiplier;
-
-            Model.AtrTimeFrame = _changedProperties.Contains("InputAtrTimeFrame") || storageModel.AtrTimeFrame == null || (_changedProperties.Contains("InputShowAtrOptions") && InputShowAtrOptions)
-                ? new SerializableTimeFrame().FromTimeFrame(InputAtrTimeFrame)
-                : storageModel.AtrTimeFrame;
 
             //Spread Adjustment is independent of ATR now: honor the input only when it was explicitly changed,
             //otherwise restore the saved state (no coupling to InputShowAtrOptions).
@@ -549,6 +1113,10 @@ public partial class PositionSizer : Robot,
 
         if (_changedProperties != null && _changedProperties.Contains("InputTradeType"))
             Model.UpdateStopLossFromTradeTypeChange();
+
+        // An Instant order follows the price: a stop-loss kept as a distance moves with the current entry.
+        if (Model.OrderType == OrderType.Instant && Model.StopLoss.Mode == TargetMode.Pips)
+            Model.UpdateStopLossPriceFromPips();
     }
     
     private void SetDefaultStopLoss()
@@ -560,8 +1128,8 @@ public partial class PositionSizer : Robot,
         if (InputDefaultStopLossPips == 0)
         {
             stopLossDefaultPips = Model.TradeType == TradeType.Buy 
-                ? Model.EntryPrice > Bars.LowPrices.LastValue ? Math.Round(((Model.EntryPrice - Bars.LowPrices.LastValue) / Symbol.PipSize), 1) : 1
-                : Model.EntryPrice < Bars.HighPrices.LastValue ? Math.Round(((Bars.HighPrices.LastValue - Model.EntryPrice) / Symbol.PipSize), 1) : 1;
+                ? Model.EntryPrice > Bars.LowPrices.LastValue ? Math.Round(((Model.EntryPrice - Bars.LowPrices.LastValue) / Symbol.PipSize), Symbol.PipDistanceDigits()) : 1
+                : Model.EntryPrice < Bars.HighPrices.LastValue ? Math.Round(((Bars.HighPrices.LastValue - Model.EntryPrice) / Symbol.PipSize), Symbol.PipDistanceDigits()) : 1;
             Model.StopLoss.HasDefaultSwitch = false;
         }
         else
@@ -678,6 +1246,8 @@ public partial class PositionSizer : Robot,
         if (InputSymbolChangeAction == SymbolChangeAction.KeepPanelAsIs && _symbolHasChanged && canImplementModel)
         {
             Model.TakeProfits = storageModel.TakeProfits;
+            // The price digits are those of the chart symbol, not of the symbol the state was saved on.
+            Model.TakeProfits.Decimals = Symbol.Digits;
             Model.UpdateTakeProfitPriceFromPips();
             return;
         }
@@ -694,9 +1264,11 @@ public partial class PositionSizer : Robot,
             ? InputTakeProfitLockedOnStopLoss
             : storageModel.TakeProfits.LockedOnStopLoss;
         
-        Model.TakeProfits.LockedMultiplier = _changedProperties.Contains("InputTakeProfitMultiplierForStopLossValue")
-            ? InputTakeProfitMultiplierForStopLossValue
-            : storageModel.TakeProfits.LockedMultiplier;
+        // A changed input replaces only the multipliers whose numbers have changed, see TakeProfits.ApplyChangedInput().
+        if (_changedProperties.Contains("InputTakeProfitMultipliers"))
+            Model.TakeProfits.ApplyChangedInput(
+                TakeProfits.ParseMultipliers(_previousTakeProfitMultipliersInput),
+                TakeProfits.ParseMultipliers(InputTakeProfitMultipliers));
         
         Model.TakeProfits.Mode = _changedProperties.Contains("InputTakeProfitDistancePipsInsteadOfLevel")
             ? InputTakeProfitDistancePipsInsteadOfLevel
@@ -716,6 +1288,10 @@ public partial class PositionSizer : Robot,
         if (_changedProperties.Contains("InputDefaultTakeProfitPips"))
             Model.ChangeTakeProfitPips(0, InputDefaultTakeProfitPips);
         
+        // Take-profits of an Instant order kept as distances also follow the current price, see SetStopLoss().
+        if (Model.OrderType == OrderType.Instant && Model.TakeProfits.Mode == TargetMode.Pips)
+            Model.UpdateTakeProfitPriceFromPips();
+
         if (!_changedProperties.Contains("InputTakeProfitsNumber"))
             return;
         
@@ -729,6 +1305,9 @@ public partial class PositionSizer : Robot,
         {
             AdjustTakeProfitsNumber();
         }
+
+        // The number of take-profits has changed, so the shares are set anew.
+        ProcessVolumeDistribution();
     }
 
     private void SetDefaultTakeProfits()
@@ -737,7 +1316,6 @@ public partial class PositionSizer : Robot,
         {
             Decimals = Symbol.Digits,
             LockedOnStopLoss = InputTakeProfitLockedOnStopLoss,
-            LockedMultiplier = InputTakeProfitMultiplierForStopLossValue,
             Mode = InputTakeProfitDistancePipsInsteadOfLevel
                 ? TargetMode.Pips
                 : TargetMode.Price,
@@ -745,6 +1323,9 @@ public partial class PositionSizer : Robot,
             // Placeholder until RefreshCommissionPipsExtra runs after trade size is set (not used for default TP pips).
             CommissionPipsExtra = 0,
         };
+
+        // The multipliers of the input: the first for the main take-profit, the rest for the others.
+        Model.TakeProfits.SetMultipliers(TakeProfits.ParseMultipliers(InputTakeProfitMultipliers));
         
         for (int i = 0; i < InputTakeProfitsNumber; i++)
         {
@@ -754,7 +1335,7 @@ public partial class PositionSizer : Robot,
                 Price = Model.TradeType == TradeType.Buy
                     ? InputDefaultTakeProfitPips == 0 ? 0 : Model.EntryPrice + InputDefaultTakeProfitPips * (i + 1) * Symbol.PipSize
                     : InputDefaultTakeProfitPips == 0 ? 0 : Model.EntryPrice - InputDefaultTakeProfitPips * (i + 1) * Symbol.PipSize,
-                Distribution = (int)(100.0 / InputTakeProfitsNumber)
+                Distribution = EqualShare(InputTakeProfitsNumber)
             });
         }
     }
@@ -771,7 +1352,7 @@ public partial class PositionSizer : Robot,
                     Price = InputDefaultTakeProfitPips == 0 ? 0 : InputTradeType == TradeType.Buy
                         ? Model.EntryPrice + InputDefaultTakeProfitPips * (i + 1) * Symbol.PipSize
                         : Model.EntryPrice - InputDefaultTakeProfitPips * (i + 1) * Symbol.PipSize,
-                    Distribution = (int)(100.0 / InputTakeProfitsNumber)
+                    Distribution = EqualShare(InputTakeProfitsNumber)
                 });
             }
         }
@@ -782,10 +1363,34 @@ public partial class PositionSizer : Robot,
         }
     }
 
+    /// <summary>Whether the account is a netting one: one position per symbol.</summary>
+    private bool IsNettedAccount => Account.AccountType == AccountType.Netted;
+
+    /// <summary>
+    /// A netting account gets one take-profit, as in MT5.
+    /// Orders of a multi-TP trade would merge into one position with one stop-loss and one take-profit.
+    /// </summary>
+    private void KeepOneTakeProfitOnNettedAccount()
+    {
+        if (!IsNettedAccount || Model.TakeProfits?.List == null || Model.TakeProfits.List.Count <= 1)
+            return;
+
+        var leftOut = Model.TakeProfits.List.Count - 1;
+
+        Model.TakeProfits.List.RemoveRange(1, leftOut);
+        // One take-profit with the whole volume.
+        ProcessVolumeDistribution();
+        Print(string.Format(Tr.CT_LOG_NETTED_ACCOUNT, leftOut));
+    }
+
     private void SetLastKnownState(bool canImplementModel, IModel storageModel)
     {
-        if (canImplementModel && !_changedProperties.Contains("InputPanelPositionX") &&
-            !_changedProperties.Contains("InputPanelPositionY"))
+        // A changed corner moves the panel to the X and Y of the inputs, as in MT5.
+        var cornerChanged = canImplementModel && _changedProperties.Contains("InputPanelPositionCorner");
+        var xInputChanged = cornerChanged || (canImplementModel && _changedProperties.Contains("InputPanelPositionX"));
+        var yInputChanged = cornerChanged || (canImplementModel && _changedProperties.Contains("InputPanelPositionY"));
+
+        if (canImplementModel && !xInputChanged && !yInputChanged)
         {
             Model.LastKnownState = storageModel.LastKnownState;
         }
@@ -794,23 +1399,35 @@ public partial class PositionSizer : Robot,
             if (canImplementModel)
             {
                 Model.LastKnownState = storageModel.LastKnownState;
-                
-                if (_changedProperties.Contains("InputPanelPositionX"))
-                    Model.LastKnownState.X = InputPanelPositionX;
-                
-                if (_changedProperties.Contains("InputPanelPositionY"))
+
+                if (xInputChanged)
+                    Model.LastKnownState.X = PanelXFromInputs();
+
+                if (yInputChanged)
                     Model.LastKnownState.Y = InputPanelPositionY;
             }
             else
             {
                 Model.LastKnownState = new LastKnownState
                 {
-                    X = InputPanelPositionX,
+                    X = PanelXFromInputs(),
                     Y = InputPanelPositionY,
                     WindowActive = WindowActive.Main
                 };
             }
         }
+    }
+
+    /// <summary>
+    /// The X position of the panel by the "Panel Position" inputs, in pixels from the left edge of the chart.
+    /// With the right upper corner, X is counted from the right edge of the chart to the right edge of the panel.
+    /// </summary>
+    private int PanelXFromInputs()
+    {
+        if (InputPanelPositionCorner != PanelCorner.RightUpper)
+            return InputPanelPositionX;
+
+        return Math.Max(0, (int)Math.Round(Chart.Width - SetupWindowView.BoxWidth - InputPanelPositionX));
     }
 
     private void SetAccountSize(bool canImplementModel, IModel storageModel)
@@ -821,7 +1438,8 @@ public partial class PositionSizer : Robot,
             return;
         }
 
-        if (InputSymbolChangeAction == SymbolChangeAction.KeepPanelAsIs && _symbolHasChanged)
+        // Not with a settings file, which carries these settings from chart to chart.
+        if (InputSymbolChangeAction == SymbolChangeAction.KeepPanelAsIs && _symbolHasChanged && !UsesSettingsFile)
         {
             SetDefaultAccountSize();
             return;
@@ -832,36 +1450,20 @@ public partial class PositionSizer : Robot,
         if (_changedProperties.Contains("InputAccountSizeMode"))
             Model.AccountSize.Mode = InputAccountSizeMode;
         
-        Model.AccountSize.IsCustomBalance = InputCustomBalance != 0;
-        
-        if (_changedProperties.Contains("InputAdditionalFunds") && !Model.AccountSize.IsCustomBalance)
-        {
-            Model.AccountSize.AdditionalFunds = InputAdditionalFunds;
-            Model.AccountSize.HasAdditionalFunds = InputAdditionalFunds != 0;
-        }
+        // The saved custom balance is kept unless the input has changed, as in MT5.
+        if (_changedProperties.Contains("InputCustomBalance"))
+            Model.AccountSize.CustomBalance = InputCustomBalance;
+
+        // Additional funds always come from the input, as in MT5.
+        Model.AccountSize.AdditionalFunds = InputAdditionalFunds;
 
         SetAccountSizeValue();
     }
 
     private void SetAccountSizeValue()
     {
-        Model.AccountSize.Value = Model.AccountSize.Mode switch
-        {
-            AccountSizeMode.Equity => Account.Equity + (Model.AccountSize.HasAdditionalFunds
-                                          ? InputAdditionalFunds
-                                          : 0),
-            AccountSizeMode.Balance => Model.AccountSize.IsCustomBalance
-                ? InputCustomBalance
-                : Account.Balance + (Model.AccountSize.HasAdditionalFunds 
-                    ? InputAdditionalFunds 
-                    : 0),
-            AccountSizeMode.BalanceCpr => Model.AccountSize.IsCustomBalance
-                ? InputCustomBalance
-                : Account.Balance + (Model.AccountSize.HasAdditionalFunds
-                      ? InputAdditionalFunds
-                      : 0),
-            _ => throw new ArgumentOutOfRangeException()
-        };
+        // The portfolio risk (Balance - CPR mode) is not known yet; the first timer update accounts for it.
+        Model.RefreshAccountSizeValue(0);
     }
 
     private void SetDefaultAccountSize()
@@ -869,8 +1471,8 @@ public partial class PositionSizer : Robot,
         Model.AccountSize = new AccountSize
         {
             Mode = InputAccountSizeMode,
-            IsCustomBalance = InputCustomBalance != 0,
-            HasAdditionalFunds = InputAdditionalFunds != 0
+            CustomBalance = InputCustomBalance,
+            AdditionalFunds = InputAdditionalFunds
         };
         
         SetAccountSizeValue();
@@ -990,7 +1592,7 @@ public partial class PositionSizer : Robot,
         LocalStorage.SetObject($"{CleanBrokerName}-position-sizer-parameters{_fileTag}", newParameters, LocalStorageScope.Instance);
         LocalStorage.Flush(LocalStorageScope.Instance);
         
-        Print("Parameters updated to file...");
+        //Print("Parameters updated to file...");
     }
     
     private void SetBrokerName()
@@ -1018,6 +1620,10 @@ public partial class PositionSizer : Robot,
 
     private void SetLogger()
     {
+        // The Model's property writes are logged only while debugging, see Logger.Enabled.
+        if (!Logger.Enabled)
+            return;
+
         // Keep a reference to the handler so it can be detached in OnStop. Subscribing an
         // anonymous lambda to the STATIC Logger.LogEvent without ever removing it roots this
         // entire Robot instance for the lifetime of the cTrader process, leaking one full
@@ -1026,28 +1632,16 @@ public partial class PositionSizer : Robot,
         Logger.LogEvent += _logHandler;
     }
 
-    private void SetTrailingStopManager(bool canImplementModel, IModel storageModel)
+    /// <summary>The manager is always created; it does nothing while Model.TrailingStopPips is 0.</summary>
+    private void SetTrailingStopManager()
     {
-        if (!canImplementModel || (InputSymbolChangeAction == SymbolChangeAction.KeepPanelAsIs && _symbolHasChanged))
-        {
-            Model.TrailingStopPips = InputTrailingStopPips;
-            return;
-        }
-
-        Model.TrailingStopPips = storageModel.TrailingStopPips;
         TrailingStop = new TrailingStop(this);
         _riskManagers.Add(TrailingStop);
     }
 
-    private void SetBreakevenManager(bool canImplementModel, IModel storageModel)
+    /// <summary>The manager is always created; it does nothing while Model.BreakEvenPips is 0.</summary>
+    private void SetBreakevenManager()
     {
-        if (!canImplementModel || (InputSymbolChangeAction == SymbolChangeAction.KeepPanelAsIs && _symbolHasChanged))
-        {
-            Model.BreakEvenPips = InputBreakevenPips;
-            return;
-        }
-
-        Model.BreakEvenPips = storageModel.BreakEvenPips;
         BreakEven = new BreakEven(this);
         _riskManagers.Add(BreakEven);
     }
@@ -1059,6 +1653,11 @@ public partial class PositionSizer : Robot,
 
     private void SetStyles()
     {
+        // With "Auto Detect Dark Mode", the color theme of cTrader decides, as in MT5.
+        // "Dark Mode" gets the outcome because the tabs read it.
+        if (InputAutoDetectDarkMode)
+            InputDarkMode = Application.ColorTheme == ColorTheme.Dark;
+
         if (InputDarkMode)
             SetDarkModeStyle();
         else
@@ -1075,8 +1674,10 @@ public partial class PositionSizer : Robot,
         
         if (m == null)
             return false;
-        
-        if (m.Version != Model.Version)
+
+        // The state of an instance is used only by the version that saved it.
+        // A settings file is kept from version to version, as in MT5.
+        if (!UsesSettingsFile && m.Version != Model.Version)
             return false;
         
         switch (InputSymbolChangeAction)
@@ -1107,15 +1708,19 @@ public partial class PositionSizer : Robot,
     {
         if (oldParameters == null || oldParameters.Version != newParameters.Version)
         {
-            Print("Old parameters not found or version has changed...");
+            Print(Tr.CT_LOG_OLD_PARAMETERS_NOT_FOUND);
             return;
         }
 
         _changedProperties = GetChangedProperties(oldParameters, newParameters);
+        _previousTakeProfitMultipliersInput = oldParameters.InputTakeProfitMultipliers;
         foreach (var changedProperty in _changedProperties)
         {
-            Print(
-                $"Property {changedProperty} has changed from {oldParameters.GetType().GetProperty(changedProperty).GetValue(oldParameters)} to {newParameters.GetType().GetProperty(changedProperty).GetValue(newParameters)}");
+            Print(string.Format(
+                Tr.CT_LOG_PROPERTY_CHANGED,
+                changedProperty,
+                oldParameters.GetType().GetProperty(changedProperty).GetValue(oldParameters),
+                newParameters.GetType().GetProperty(changedProperty).GetValue(newParameters)));
         }
     }
 
@@ -1159,7 +1764,7 @@ public partial class PositionSizer : Robot,
             }
         }
 
-        Print($"Parameters copied...");
+        //Print($"Parameters copied...");
         return newParameters;
     }
 
@@ -1219,6 +1824,7 @@ public partial class PositionSizer : Robot,
     {
         var xtb = new XTextBoxDoubleNumeric(defaultValue, digits, changeByFactor);
         xtb.SetCustomStyle(CustomStyle);
+        xtb.StepMultiplier = KeyStepMultiplier;
         xtb.ValueUpdated += valueUpdatedHandler;
         xtb.ControlClicked += (_, _) => TrySaveAllTextBoxesContent();
         xtb.IncrementButtonClicked += (_, _) => TrySaveAllTextBoxesContent();

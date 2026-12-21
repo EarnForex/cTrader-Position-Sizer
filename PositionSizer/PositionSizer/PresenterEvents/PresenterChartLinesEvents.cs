@@ -35,23 +35,34 @@ public partial class PositionSizer
     
     private void StopLossLineMoved(object sender, ChartLineMovedEventArgs e)
     {
+        ApplyStopLossPrice(e.Price);
+    }
+
+    /// <summary>
+    /// Applies a stop-loss price that comes from the chart: a dragged line or the hotkey.
+    /// The direction switches when the price is on the other side of the entry, as in MT5.
+    /// </summary>
+    private void ApplyStopLossPrice(double price)
+    {
         var tradeTypeChanged = false;
         
-        if (Model.TradeType == TradeType.Buy && e.Price >= Model.EntryPrice)
+        if (Model.TradeType == TradeType.Buy && price >= Model.EntryPrice)
         {
             Model.TradeType = TradeType.Sell;
             tradeTypeChanged = true;
         }
-        else if (Model.TradeType == TradeType.Sell && e.Price <= Model.EntryPrice)
+        else if (Model.TradeType == TradeType.Sell && price <= Model.EntryPrice)
         {
             Model.TradeType = TradeType.Buy;
             tradeTypeChanged = true;
         }
 
-        if (e.Price.Is(Model.EntryPrice, Symbol.TickSize))
+        // A distance that rounds to zero pips cannot be a stop-loss; the distance stays as it is then.
+        if (price.Is(Model.EntryPrice, Symbol.TickSize) ||
+            Math.Round(Math.Abs(price - Model.EntryPrice) / Symbol.PipSize, Symbol.PipDistanceDigits()) <= 0)
             Model.ChangeStopLossPips(Model.StopLoss.Pips);
         else
-            Model.ChangeStopLossPrice(e.Price);
+            Model.ChangeStopLossPrice(price);
         
         if (Model.TakeProfits.LockedOnStopLoss) 
             Model.UpdateTakeProfitPipsLockedOnStopLoss();

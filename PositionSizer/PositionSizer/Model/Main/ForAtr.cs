@@ -38,59 +38,58 @@ public partial class Model
     /// The timeframe list must be picked and ordered in a loop
     /// if the current timeframe is Minute, the next timeframe will be Minute2
     /// if the current timeframe is Minute30, the next timeframe will be Hour
-    /// and so on, until the last timeframe is reached then it will start over
+    /// and so on, until the last timeframe is reached then it will start over.
+    /// A timeframe of the "ATR TimeFrame" input that is not in the list (e.g., Minute45) comes after the last one.
     /// </summary>
-    // ReSharper disable once CognitiveComplexity
     public void GetNextAtr()
     {
-        var atrTimeFrame = AtrTimeFrame.ToTimeFrame();
-        
-        if (atrTimeFrame == TimeFrame.Minute)
-            atrTimeFrame = TimeFrame.Minute2;
-        else if (atrTimeFrame == TimeFrame.Minute2)
-            atrTimeFrame = TimeFrame.Minute3;
-        else if (atrTimeFrame == TimeFrame.Minute3)
-            atrTimeFrame = TimeFrame.Minute4;
-        else if (atrTimeFrame == TimeFrame.Minute4)
-            atrTimeFrame = TimeFrame.Minute5;
-        else if (atrTimeFrame == TimeFrame.Minute5)
-            atrTimeFrame = TimeFrame.Minute6;
-        else if (atrTimeFrame == TimeFrame.Minute6)
-            atrTimeFrame = TimeFrame.Minute10;
-        else if (atrTimeFrame == TimeFrame.Minute10)
-            atrTimeFrame = TimeFrame.Minute15;
-        else if (atrTimeFrame == TimeFrame.Minute15)
-            atrTimeFrame = TimeFrame.Minute20;
-        else if (atrTimeFrame == TimeFrame.Minute20)
-            atrTimeFrame = TimeFrame.Minute30;
-        else if (atrTimeFrame == TimeFrame.Minute30)
-            atrTimeFrame = TimeFrame.Hour;
-        else if (atrTimeFrame == TimeFrame.Hour)
-            atrTimeFrame = TimeFrame.Hour2;
-        else if (atrTimeFrame == TimeFrame.Hour2)
-            atrTimeFrame = TimeFrame.Hour3;
-        else if (atrTimeFrame == TimeFrame.Hour3)
-            atrTimeFrame = TimeFrame.Hour4;
-        else if (atrTimeFrame == TimeFrame.Hour4)
-            atrTimeFrame = TimeFrame.Hour6;
-        else if (atrTimeFrame == TimeFrame.Hour6)
-            atrTimeFrame = TimeFrame.Hour8;
-        else if (atrTimeFrame == TimeFrame.Hour8)
-            atrTimeFrame = TimeFrame.Hour12;
-        else if (atrTimeFrame == TimeFrame.Hour12)
-            atrTimeFrame = TimeFrame.Daily;
-        else if (atrTimeFrame == TimeFrame.Daily)
-            atrTimeFrame = TimeFrame.Day2;
-        else if (atrTimeFrame == TimeFrame.Day2)
-            atrTimeFrame = TimeFrame.Day3;
-        else if (atrTimeFrame == TimeFrame.Day3)
-            atrTimeFrame = TimeFrame.Weekly;
-        else if (atrTimeFrame == TimeFrame.Weekly)
-            atrTimeFrame = TimeFrame.Monthly;
-        else if (atrTimeFrame == TimeFrame.Monthly)
-            atrTimeFrame = TimeFrame.Minute;
-        
-        AtrTimeFrame.FromTimeFrame(atrTimeFrame);
+        var timeFrames = AtrButtonTimeFrames();
+        var index = IndexOfTimeFrame(timeFrames, AtrTimeFrame.ToTimeFrame());
+        TimeFrame next;
+
+        if (index < 0)
+        {
+            // Not one of the timeframes of the button, i.e., the one of the "ATR TimeFrame" input: start from the beginning.
+            next = timeFrames[0];
+        }
+        else if (index < timeFrames.Length - 1)
+        {
+            next = timeFrames[index + 1];
+        }
+        else
+        {
+            // After the last one comes the timeframe of the input, when it is not in the list.
+            var inputTimeFrame = InputAtrTimeFrame;
+
+            var inputIsOneMoreStop = inputTimeFrame is not null && IndexOfTimeFrame(timeFrames, inputTimeFrame) < 0;
+
+            next = inputIsOneMoreStop ? inputTimeFrame : timeFrames[0];
+        }
+
+        AtrTimeFrame.FromTimeFrame(next);
+    }
+
+    /// <summary>The timeframes that the ATR timeframe button cycles through, in this order.</summary>
+    private TimeFrame[] AtrButtonTimeFrames()
+    {
+        return new[]
+        {
+            TimeFrame.Minute, TimeFrame.Minute2, TimeFrame.Minute3, TimeFrame.Minute4, TimeFrame.Minute5,
+            TimeFrame.Minute6, TimeFrame.Minute10, TimeFrame.Minute15, TimeFrame.Minute20, TimeFrame.Minute30,
+            TimeFrame.Hour, TimeFrame.Hour2, TimeFrame.Hour3, TimeFrame.Hour4, TimeFrame.Hour6, TimeFrame.Hour8,
+            TimeFrame.Hour12, TimeFrame.Daily, TimeFrame.Day2, TimeFrame.Day3, TimeFrame.Weekly, TimeFrame.Monthly
+        };
+    }
+
+    private static int IndexOfTimeFrame(TimeFrame[] timeFrames, TimeFrame timeFrame)
+    {
+        for (var i = 0; i < timeFrames.Length; i++)
+        {
+            if (timeFrames[i] == timeFrame)
+                return i;
+        }
+
+        return -1;
     }
 
     // ReSharper disable once CognitiveComplexity
@@ -99,7 +98,7 @@ public partial class Model
         var atrTimeFrame = AtrTimeFrame.ToTimeFrame();
         
         if (atrTimeFrame == TimeFrame)
-            return "CURRENT";
+            return Tr.BUTTON_ATR_PERIOD_CURRENT;
 
         if (atrTimeFrame == TimeFrame.Minute)
             return "Minute";
@@ -143,7 +142,26 @@ public partial class Model
             return "Day 3";
         if (atrTimeFrame == TimeFrame.Weekly)
             return "Weekly";
-        return "Monthly";
+        if (atrTimeFrame == TimeFrame.Monthly)
+            return "Monthly";
+
+        // Any other timeframe is that of the "ATR TimeFrame" input, shown by its own name ("Minute 45").
+        return NameWithSpaceBeforeNumber(AtrTimeFrame.Name);
+    }
+
+    private static string NameWithSpaceBeforeNumber(string name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return string.Empty;
+
+        var numberStart = name.Length;
+
+        while (numberStart > 0 && char.IsDigit(name[numberStart - 1]))
+            numberStart--;
+
+        return numberStart > 0 && numberStart < name.Length
+            ? name.Substring(0, numberStart) + " " + name.Substring(numberStart)
+            : name;
     }
 
     #endregion

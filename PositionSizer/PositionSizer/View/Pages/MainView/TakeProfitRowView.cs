@@ -11,6 +11,11 @@ public class TakeProfitRowView
     public Button RemoveButton { get; set; }
     public ControlBase TakeProfitNTextBlock { get; set; }
     public XTextBoxDoubleNumeric TakeProfitTextBox { get; set; }
+    /// <summary>
+    /// The multiplier field of an additional take-profit.
+    /// Null in the row of the main take-profit.
+    /// </summary>
+    public XTextBoxDouble MultiplierTextBox { get; set; }
     public event EventHandler<TakeProfitValueChangedEventArgs> TakeProfitValueChanged;
     public event EventHandler<TakeProfitControlClickedEventArgs> TakeProfitControlClicked;
 

@@ -73,6 +73,7 @@ public class ExtractedParameters
     public double InputMaxSpreadPips { get; set; }
     public double InputMaxEntryStopLossDistancePips { get; set; }
     public double InputMinEntryStopLossDistancePips { get; set; }
+    public double InputMaxRiskPercentage { get; set; }
     public double InputMaxMarginPercentage { get; set; }
     public double InputMaxPositionSizeTotalForTradingTab { get; set; }
     public double InputMaxPositionSizePerSymbolForTradingTab { get; set; }
@@ -83,6 +84,7 @@ public class ExtractedParameters
     public bool InputAskForConfirmation { get; set; }
     public int InputPanelPositionX { get; set; }
     public int InputPanelPositionY { get; set; }
+    public PanelCorner InputPanelPositionCorner { get; set; }
     public bool InputTakeProfitLockedOnStopLoss { get; set; }
     public double InputTrailingStopPips { get; set; }
     public double InputBreakevenPips { get; set; }
@@ -97,6 +99,7 @@ public class ExtractedParameters
     public bool InputTakeProfitDistancePipsInsteadOfLevel { get; set; }
     public bool InputStopLimitDistanceInPips { get; set; }
     public double InputDefaultStopLimitDistance { get; set; }
+    public bool InputShowCostsPanel { get; set; }
     public string InputHotkeyExecuteTrade { get; set; }
     public string InputHotkeySwitchOrderType { get; set; }
     public string InputHotkeySwitchEntryDirection { get; set; }
@@ -108,7 +111,9 @@ public class ExtractedParameters
     public string InputHotkeySwitchStopLossPointsLevel { get; set; }
     public string InputSwitchTpPointsLevelHotkey { get; set; }
     public string InputHotkeySwitchStopLimitPipsLevel { get; set; }
+    public string InputHotkeySwitchCostsPanel { get; set; }
     public double InputTakeProfitMultiplierForStopLossValue { get; set; }
+    public string InputTakeProfitMultipliers { get; set; }
     public bool InputUseCommissionToSetTpDistance { get; set; }
     public ShowSpreadMode InputShowSpread { get; set; }
     public double InputAdditionalFunds { get; set; }
@@ -121,13 +126,16 @@ public class ExtractedParameters
     public double InputQuickRisk1Pct { get; set; }
     public double InputQuickRisk2Pct { get; set; }
     public bool InputDisableStopLimit { get; set; }
+    public bool InputDisableTradingSounds { get; set; }
     public bool InputApplySlTpAfterAllTradesExecuted { get; set; }
     public bool InputDarkMode { get; set; }
+    public bool InputAutoDetectDarkMode { get; set; }
     public bool InputRestoreWindowLocationOnChartSizeChange { get; set; }
     public bool InputUseLastSavedSettings { get; set; }
     public bool InputPrefillAdditionalTpsBasedOnMain { get; set; }
     public bool InputAskForConfirmationBeforeClosingThePanel { get; set; }
     public bool InputAllowSmallerTradesWhenTradingLimitsAreExceeded { get; set; }
+    public bool InputConvertToPendingIfEntrySlDistanceFails { get; set; }
     public int InputRefreshMilliseconds { get; set; }
     public int InputIndexTest { get; set; }
 }

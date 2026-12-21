@@ -12,7 +12,7 @@ public partial class Model
     /// </summary>
     public double StopLimitPips()
     {
-        return Math.Round(Math.Abs(StopLimitPrice - EntryPrice) / Symbol.PipSize, 1);
+        return Math.Round(Math.Abs(StopLimitPrice - EntryPrice) / Symbol.PipSize, PipDigits);
     }
 
     /// <summary>
@@ -21,7 +21,7 @@ public partial class Model
     /// </summary>
     public void ChangeStopLimitPips(double pips)
     {
-        var rounded = Math.Abs(Math.Round(pips, 1));
+        var rounded = Math.Abs(Math.Round(pips, PipDigits));
         StopLimitPipsDistance = rounded;
         var sign = TradeType == TradeType.Buy ? 1 : -1;
         StopLimitPrice = EntryPrice + sign * rounded * Symbol.PipSize;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using cAlgo.API;
+using cAlgo.API.Internals;
 using cAlgo.Robots.Tools;
 using PositionSizer.XTextBoxControl.ByTypes;
 using PositionSizer.XTextBoxControl.ControlValue;
@@ -12,6 +13,7 @@ namespace cAlgo.Robots;
 public interface ITradingViewResources
 {
     CustomStyle CustomStyle { get; }
+    Symbol Symbol { get; }
     bool InputShowMaxParametersOnTradingTab { get; }
     bool InputShowTradingFusesOnTradingTab { get; }
     bool InputShowCheckBoxesOnTradingTab { get; }
@@ -24,6 +26,7 @@ public interface ITradingViewResources
     XTextBoxString MakeTextBoxString(string defaultValue, EventHandler<ControlValueUpdatedEventArgs<string>> valueUpdatedHandler);
     bool InputDarkMode { get; }
     Color InputTradeButtonColor { get; }
+    Button MakeCostsButton(WindowActive tab);
 }
 
 public sealed class TradingView : Button, ITradingViewResources, ITpDistributionResources, IDisposable
@@ -122,18 +125,20 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
         //Breakeven TextBlock (Column 3)
         //Breakeven TextBox (Column 4)
 
-        _tradeButton = MakeButton("Trade");
+        _tradeButton = MakeButton(Tr.BUTTON_TRADE);
         
         if (InputTradeButtonColor != Color.Transparent)
             _tradeButton.BackgroundColor = InputTradeButtonColor;
         
         _tradeButton.Click += TradeButtonOnClick;
         
-        var trailingStopTextBlock = MakeTextBlock("Trail. Stop");
+        var trailingStopTextBlock = MakeTextBlock(Tr.LABEL_TRAILING_STOP);
         _trailingStopTextBox = MakeTextBoxDouble(model.TrailingStopPips, 1, TrailingStopTextBoxOnTextChanged);
         
-        var breakevenTextBlock = MakeTextBlock("Breakeven");
+        var breakevenTextBlock = MakeTextBlock(Tr.LABEL_BREAKEVEN);
         _breakevenTextBox = MakeTextBoxDouble(model.BreakEvenPips, 1, BreakevenTextBoxOnTextChanged);
+        // A negative value moves the take-profit to breakeven, see RiskManagers.BreakEven.
+        _breakevenTextBox.ValidationAllowNegative = true;
 
         _grid.AddRow();
         _grid.AddChild(_tradeButton, _rowIndex, 0);
@@ -148,12 +153,12 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
         //Expiry (min) TextBlock (Column 3)
         //Expiry (min) TextBox (Column 4)
         
-        var labelTextBlock = MakeTextBlock("Label");
+        var labelTextBlock = MakeTextBlock(Tr.CT_LABEL_LABEL);
         _labelTextBox = new XTextBoxString(string.Empty);
         _labelTextBox = MakeTextBoxString(model.Label, LabelTextBoxOnValueUpdated);
         _labelTextBox.TextAlignment = TextAlignment.Left;
         
-        var expiryTextBlock = MakeTextBlock("Expiry (sec)");
+        var expiryTextBlock = MakeTextBlock(Tr.LABEL_EXPIRY + " (" + Tr.CT_LABEL_SECONDS_SHORT + ")");
         _expiryTextBox = MakeTextBoxInt(model.ExpirationSeconds, ExpiryTextBoxOnTextChanged);
         
         NewRow();
@@ -167,11 +172,11 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
         //Order Comment TextBox (Column 2-3)
         //Auto Suffix Checkbox (Column 4)
         
-        var orderCommentTextBlock = MakeTextBlock("Order Comment");
+        var orderCommentTextBlock = MakeTextBlock(Tr.LABEL_ORDER_COMMENTARY);
         _orderCommentTextBox = MakeTextBoxString(model.Comment, OrderCommentTextBoxOnTextChanged);
         _orderCommentTextBox.TextAlignment = TextAlignment.Left;
         
-        _autoSuffixCheckBox = MakeCheckBox("Auto Suffix");
+        _autoSuffixCheckBox = MakeCheckBox(Tr.LABEL_ORDER_AUTOSUFFIX);
         _autoSuffixCheckBox.Checked += AutoSuffixCheckBoxOnChecked;
         _autoSuffixCheckBox.Unchecked += AutoSuffixCheckBoxOnUnchecked;
 
@@ -188,10 +193,10 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
             //Per Symbol TextBlock (Column 3)
             //Per Symbol TextBox (Column 4)
             
-            var maxTradesTotalTextBlock = MakeTextBlock("Max # of Trades Total");
+            var maxTradesTotalTextBlock = MakeTextBlock(Tr.LABEL_MAX_NUMBER_OF_TRADES + " " + Tr.LABEL_TOTAL);
             _maxTradesTotalTextBox = MakeTextBoxInt(model.MaxNumberOfTradesTotal, MaxTradesTotalTextBoxOnTextChanged);
             
-            var maxTradesPerSymbolTextBlock = MakeTextBlock("Per Symbol");
+            var maxTradesPerSymbolTextBlock = MakeTextBlock(Tr.LABEL_PER_SYMBOL);
             _maxTradesPerSymbolTextBox = MakeTextBoxInt(model.MaxNumberOfTradesPerSymbol, MaxTradesPerSymbolTextBoxOnTextChanged);
 
             NewRow();
@@ -206,11 +211,11 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
             //Per Symbol TextBlock (Column 3)
             //Per Symbol TextBox (Column 4)
             
-            var maxVolumeTotalTextBlock = MakeTextBlock("Max Volume Total");
-            _maxVolumeTotalTextBox = MakeTextBoxDouble(model.MaxLotsTotal, 2, MaxVolumeTotalTextBoxOnTextChanged);
+            var maxVolumeTotalTextBlock = MakeTextBlock(Tr.LABEL_MAX_VOLUME + " " + Tr.LABEL_TOTAL);
+            _maxVolumeTotalTextBox = MakeTextBoxDouble(model.MaxLotsTotal, model.LotsDigits(), MaxVolumeTotalTextBoxOnTextChanged);
             
-            var maxVolumePerSymbolTextBlock = MakeTextBlock("Per Symbol");
-            _maxVolumePerSymbolTextBox = MakeTextBoxDouble(model.MaxLotsPerSymbol, 2, MaxVolumePerSymbolTextBoxOnTextChanged);
+            var maxVolumePerSymbolTextBlock = MakeTextBlock(Tr.LABEL_PER_SYMBOL);
+            _maxVolumePerSymbolTextBox = MakeTextBoxDouble(model.MaxLotsPerSymbol, model.LotsDigits(), MaxVolumePerSymbolTextBoxOnTextChanged);
             
             NewRow();
             _grid.AddChild(maxVolumeTotalTextBlock, _rowIndex, 0, 1, 2);
@@ -224,10 +229,10 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
             //Per Symbol TextBlock (Column 3)
             //Per Symbol TextBox (Column 4)
             
-            var maxRiskTotalTextBlock = MakeTextBlock("Max Risk % Total");
+            var maxRiskTotalTextBlock = MakeTextBlock(Tr.LABEL_MAX_RISK + " % " + Tr.LABEL_TOTAL);
             _maxRiskTotalTextBox = MakeTextBoxDouble(model.MaxRiskPctTotal, 2, MaxRiskTotalTextBoxOnTextChanged);
             
-            var maxRiskPerSymbolTextBlock = MakeTextBlock("Per Symbol");
+            var maxRiskPerSymbolTextBlock = MakeTextBlock(Tr.LABEL_PER_SYMBOL);
             _maxRiskPerSymbolTextBox = MakeTextBoxDouble(model.MaxRiskPctPerSymbol, 2, MaxRiskPerSymbolTextBoxOnTextChanged);
             
             NewRow();
@@ -238,10 +243,10 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
 
             if (InputShowAdditionalMarginSettings)
             {
-                var marginUtilizationTextBlock = MakeTextBlock("Margin util., % Total");
+                var marginUtilizationTextBlock = MakeTextBlock(Tr.LABEL_MAX_MARGIN + ", % " + Tr.LABEL_TOTAL);
                 _maxMarginPctTotalTextBox = MakeTextBoxDouble(model.MaxMarginPctTotal, 2, MaxMarginPctTotalTextBoxOnTextChanged);
 
-                var marginUtilizationPerSymbolTextBlock = MakeTextBlock("Per Symbol");
+                var marginUtilizationPerSymbolTextBlock = MakeTextBlock(Tr.LABEL_PER_SYMBOL);
                 _maxMarginPctPerSymbolTextBox = MakeTextBoxDouble(model.MaxMarginPctPerSymbol, 2, MaxMarginPctPerSymbolTextBoxOnTextChanged);
 
                 NewRow();
@@ -265,7 +270,7 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
         //--ROW 6
         //Disable Trading when lines are hidden CheckBox (Column 0-4)
         
-        _disableTradingCheckBox = MakeCheckBox("Disable Trading when lines are hidden");
+        _disableTradingCheckBox = MakeCheckBox(Tr.CHECKBOX_DISABLE_TRADING_LINES_HIDDEN);
         _disableTradingCheckBox.Checked += DisableTradingCheckBoxOnChecked;
         _disableTradingCheckBox.Unchecked += DisableTradingCheckBoxOnUnchecked;
 
@@ -283,17 +288,20 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
             //--ROW 7
             //Points TextBlock (Column 2)
         
-            var pointsTextBlock = MakeTextBlock("Pips");
+            var pointsTextBlock = MakeTextBlock(Tr.LABEL_POINTS);
         
             NewRow();
             _grid.AddChild(pointsTextBlock, _rowIndex, 2);
             
+            // The limits in pips have as many decimal places as a tick needs (BotTools.PipDistanceDigits()).
+            var pipDigits = Symbol.PipDistanceDigits();
+
             //--ROW 8
             //Max Slippage TextBlock (Column 0-1)
             //Max Slippage TextBox (Column 2)
             
-            var maxSlippageTextBlock = MakeTextBlock("Max Slippage");
-            _maxSlippageTextBox = MakeTextBoxDouble(model.MaxSlippagePips, 1, MaxSlippageTextBoxOnTextChanged);
+            var maxSlippageTextBlock = MakeTextBlock(Tr.LABEL_MAX_SLIPPAGE);
+            _maxSlippageTextBox = MakeTextBoxDouble(model.MaxSlippagePips, pipDigits, MaxSlippageTextBoxOnTextChanged);
 
             NewRow();
             _grid.AddChild(maxSlippageTextBlock, _rowIndex, 0, 1, 2);
@@ -303,8 +311,8 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
             //Max Spread TextBlock (Column 0-1)
             //Max Spread TextBox (Column 2)
         
-            var maxSpreadTextBlock = MakeTextBlock("Max Spread");
-            _maxSpreadTextBox = MakeTextBoxDouble(model.MaxSpreadPips, 1, MaxSpreadTextBoxOnTextChanged);
+            var maxSpreadTextBlock = MakeTextBlock(Tr.LABEL_MAX_SPREAD);
+            _maxSpreadTextBox = MakeTextBoxDouble(model.MaxSpreadPips, pipDigits, MaxSpreadTextBoxOnTextChanged);
 
             NewRow();
             _grid.AddChild(maxSpreadTextBlock, _rowIndex, 0, 1, 2);
@@ -314,8 +322,8 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
             //Max Entry/SL distance TextBlock (Column 0-1)
             //Max Entry/SL distance TextBox (Column 2)
         
-            var maxEntrySlDistanceTextBlock = MakeTextBlock("Max Entry/SL distance");
-            _maxEntrySlDistanceTextBox = MakeTextBoxDouble(model.MaxEntryStopLossDistancePips, 1, MaxEntrySlDistanceTextBoxOnTextChanged);
+            var maxEntrySlDistanceTextBlock = MakeTextBlock(Tr.LABEL_MAX_ENTRY_SL_DISTANCE);
+            _maxEntrySlDistanceTextBox = MakeTextBoxDouble(model.MaxEntryStopLossDistancePips, pipDigits, MaxEntrySlDistanceTextBoxOnTextChanged);
 
             NewRow();
             _grid.AddChild(maxEntrySlDistanceTextBlock, _rowIndex, 0, 1, 2);
@@ -325,15 +333,15 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
             //Min Entry/SL distance TextBlock (Column 0-1)
             //Min Entry/SL distance TextBox (Column 2)
         
-            var minEntrySlDistanceTextBlock = MakeTextBlock("Min Entry/SL distance");
-            _minEntrySlDistanceTextBox = MakeTextBoxDouble(0.0, 1, MinEntrySlDistanceTextBoxOnTextChanged);
+            var minEntrySlDistanceTextBlock = MakeTextBlock(Tr.LABEL_MIN_ENTRY_SL_DISTANCE);
+            _minEntrySlDistanceTextBox = MakeTextBoxDouble(0.0, pipDigits, MinEntrySlDistanceTextBoxOnTextChanged);
         
             NewRow();
             _grid.AddChild(minEntrySlDistanceTextBlock, _rowIndex, 0, 1, 2);
             _grid.AddChild(_minEntrySlDistanceTextBox, _rowIndex, 2);
             
             
-            var maxRiskPercentageTextBlock = MakeTextBlock("Max Risk %");
+            var maxRiskPercentageTextBlock = MakeTextBlock(Tr.LABEL_MAX_RISK_PERCENTAGE);
             _maxRiskPercentageTextBox = MakeTextBoxDouble(0.0, 1, MaxRiskPercentageTextBoxOnTextChanged);
             
             NewRow();
@@ -342,7 +350,7 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
 
             if (InputShowAdditionalMarginSettings)
             {
-                var maxMarginPercentageTextBlock = MakeTextBlock("Max Margin %");
+                var maxMarginPercentageTextBlock = MakeTextBlock(Tr.LABEL_MAX_MARGIN_PERCENTAGE);
                 _maxMarginPercentageTextBox = MakeTextBoxDouble(model.MaxMarginPercentage, 2, MaxMarginPercentageTextBoxOnTextChanged);
 
                 NewRow();
@@ -364,7 +372,7 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
             //--ROW 12
             //Subtract open positions volume CheckBox (Column 0-4)
         
-            _subtractOpenPositionsVolumeCheckBox = MakeCheckBox("Subtract open positions volume");
+            _subtractOpenPositionsVolumeCheckBox = MakeCheckBox(Tr.CHECKBOX_SUBTRACT_OPEN_POSITIONS_VOLUME);
             _subtractOpenPositionsVolumeCheckBox.Checked += SubtractOpenPositionsVolumeCheckBoxOnChecked;
             _subtractOpenPositionsVolumeCheckBox.Unchecked += SubtractOpenPositionsVolumeCheckBoxOnUnChecked;
         
@@ -374,7 +382,7 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
             //--ROW 13
             //Subtract pending orders volume CheckBox (Column 0-4)
         
-            _subtractPendingOrdersVolumeCheckBox = MakeCheckBox("Subtract pending orders volume");
+            _subtractPendingOrdersVolumeCheckBox = MakeCheckBox(Tr.CHECKBOX_SUBTRACT_PENDING_ORDERS_VOLUME);
             _subtractPendingOrdersVolumeCheckBox.Checked += SubtractPendingOrdersVolumeCheckBoxOnChecked;
             _subtractPendingOrdersVolumeCheckBox.Unchecked += SubtractPendingOrdersVolumeCheckBoxOnUnChecked;
 
@@ -384,7 +392,7 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
             //--ROW 14
             //Do not apply stop loss CheckBock (Column 0-4)
         
-            _doNotApplyStopLossCheckBox = MakeCheckBox("Do not apply stop loss");
+            _doNotApplyStopLossCheckBox = MakeCheckBox(Tr.CHECKBOX_DO_NOT_APPLY_STOPLOSS);
             _doNotApplyStopLossCheckBox.Checked += DoNotApplyStopLossCheckBoxOnChecked;
             _doNotApplyStopLossCheckBox.Unchecked += DoNotApplyStopLossCheckBoxOnUnChecked;
 
@@ -394,7 +402,7 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
             //--ROW 15
             //Do not apply take profit CheckBox (Column 0-4)
         
-            _doNotApplyTakeProfitCheckBox = MakeCheckBox("Do not apply take profit");
+            _doNotApplyTakeProfitCheckBox = MakeCheckBox(Tr.CHECKBOX_DO_NOT_APPLY_TAKEPROFIT);
             _doNotApplyTakeProfitCheckBox.Checked += DoNotApplyTakeProfitCheckBoxOnChecked;
             _doNotApplyTakeProfitCheckBox.Unchecked += DoNotApplyTakeProfitCheckBoxOnUnChecked;
         
@@ -405,7 +413,7 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
         //--ROW 16
         //Ask for confirmation CheckBox (Column 0-4)
         
-        _askForConfirmationCheckBox = MakeCheckBox("Ask for confirmation");
+        _askForConfirmationCheckBox = MakeCheckBox(Tr.CHECKBOX_ASK_FOR_CONFIRMATION);
         _askForConfirmationCheckBox.Checked += AskForConfirmationCheckBoxOnChecked;
         _askForConfirmationCheckBox.Unchecked += AskForConfirmationCheckBoxOnUnChecked;
 
@@ -421,6 +429,9 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
 
         NewRow();
         _grid.AddChild(earnForexTextBlock, _rowIndex, 0, 1, 5);
+
+        // The button of the Costs side panel, at the right of the row of the website address.
+        _grid.AddChild(MakeCostsButton(WindowActive.Trading), _rowIndex, 3, 1, 2);
 
         foreach (var t in _grid.Rows)
         {
@@ -488,6 +499,9 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
         }
         
         _askForConfirmationCheckBox.IsChecked = model.AskForConfirmation;
+
+        // The take-profit rows follow the model, like the fields above.
+        TpDistribution.UpdateTpRowValues(model);
     }
     
     private readonly Grid _grid;
@@ -699,6 +713,7 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
     }
 
     public CustomStyle CustomStyle => _resources.CustomStyle;
+    public Symbol Symbol => _resources.Symbol;
     public bool InputShowMaxParametersOnTradingTab => _resources.InputShowMaxParametersOnTradingTab;
     public bool InputShowTradingFusesOnTradingTab => _resources.InputShowTradingFusesOnTradingTab;
     public bool InputShowCheckBoxesOnTradingTab => _resources.InputShowCheckBoxesOnTradingTab;
@@ -735,6 +750,7 @@ public sealed class TradingView : Button, ITradingViewResources, ITpDistribution
 
     public bool InputDarkMode => _resources.InputDarkMode;
     public Color InputTradeButtonColor => _resources.InputTradeButtonColor;
+    public Button MakeCostsButton(WindowActive tab) => _resources.MakeCostsButton(tab);
 
     private XTextBoxDouble MakeReadOnlyDoubleTextBox(double defaultValue, int digits)
     {

@@ -252,3 +252,30 @@ public class TakeProfitLockedMultiplierChangedEventArgs : EventArgs
         LockedMultiplier = lockedMultiplier;
     }
 }
+
+/// <summary>
+/// The multiplier field of an additional take-profit has a new value.
+/// Take-profits are zero-based, so the first additional one is number 1.
+/// </summary>
+public class TakeProfitMultiplierChangedEventArgs : EventArgs
+{
+    public int TakeProfitId { get; }
+    public double Multiplier { get; }
+
+    public TakeProfitMultiplierChangedEventArgs(int takeProfitId, double multiplier)
+    {
+        TakeProfitId = takeProfitId;
+        Multiplier = multiplier;
+    }
+}
+
+/// <summary>The "TP x" button of an additional take-profit has been clicked.</summary>
+public class TakeProfitButtonClickedEventArgs : EventArgs
+{
+    public int TakeProfitId { get; }
+
+    public TakeProfitButtonClickedEventArgs(int takeProfitId)
+    {
+        TakeProfitId = takeProfitId;
+    }
+}

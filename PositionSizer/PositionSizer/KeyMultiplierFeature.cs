@@ -1,84 +1,104 @@
+using System;
 using cAlgo.API;
-using cAlgo.Robots.Tools;
-using PositionSizer.XTextBoxControl.ByTypes;
 
 namespace cAlgo.Robots;
 
-public interface IKeyMultiplierFeature
-{
-    Chart Chart { get; }
-    void Print(object obj);
-}
-
+/// <summary>
+/// Ctrl and Shift multipliers for the +/- buttons, as in MT5 (KeyBasedMultiplier()): 10 steps with Ctrl, 100 with Shift, 1000 with both.
+/// Not in use: UseKeyMultipliers is false (PositionSizer.cs).
+/// It does not work as of cTrader 5.10.37, which does not report held keys on a button click or the release of a key.
+/// The key state is guessed from Chart.KeyDown and the chart's mouse events.
+/// </summary>
 public class KeyMultiplierFeature
 {
-    private readonly IKeyMultiplierFeature _resources;
-    public double KeyMultiplier { get; set; }
+    public const double CtrlMultiplier = 10;
+    public const double ShiftMultiplier = 100;
+    public const double CtrlShiftMultiplier = 1000;
 
-    public KeyMultiplierFeature(IKeyMultiplierFeature resources)
+    // How long Ctrl and Shift count as held after the last sign that they are, in milliseconds.
+    private const double HeldMilliseconds = 1100;
+
+    private bool _ctrl;
+    private bool _shift;
+    private DateTime _lastSign = DateTime.MinValue;
+
+    public KeyMultiplierFeature(Chart chart)
     {
-        _resources = resources;
-
-        Chart.KeyDown += args =>
-        {
-            KeyMultiplier = 1;
-            
-            /*
-             Add keyboard modifiers for the increase and decrease buttons to add/subtract
-             in multiples of the tick size: Ctrl (×10), Shift (×100), and Ctrl+Shift (×1000).
-             For the +/- buttons - e.g., near the Stop-loss, Take-profit, and so on.
-             */
-
-            if (args.CtrlKey && !args.ShiftKey)
-            {
-                KeyMultiplier = 10;
-                Print($"Key Multiplier: {KeyMultiplier}");
-                return;
-            }
-
-            if (!args.CtrlKey && args.ShiftKey)
-            {
-                KeyMultiplier = 100;
-                Print($"Key Multiplier: {KeyMultiplier}");
-                return;
-            }
-            
-            if (args.CtrlKey && args.ShiftKey)
-            {
-                KeyMultiplier = 1000;
-                Print($"Key Multiplier: {KeyMultiplier}");
-                return;
-            }
-        };
-        
-        Chart.MouseDown += args =>
-        {
-            Print($"Setting Key Multiplier to 1");
-            KeyMultiplier = 1;
-        };
-    }
-    
-    public void SetFeatureOnButton(XTextBoxDoubleNumeric button)
-    {
-        button.DecrementButtonClicked += (sender, args) => button.ChangeByFactor *= KeyMultiplier;
-        button.IncrementButtonClicked += (sender, args) => button.ChangeByFactor *= KeyMultiplier;
-        button.OnAfterClick += (sender, args) =>
-        {
-            if (KeyMultiplier.IsNot(1))
-                button.ChangeByFactor /= KeyMultiplier;
-            
-            ResetKeyMultiplier();
-        };
-    }
-    
-    public void ResetKeyMultiplier()
-    {
-        KeyMultiplier = 1;
+        chart.KeyDown += OnKeyDown;
+        chart.MouseMove += OnMouseEvent;
+        chart.MouseDown += OnMouseEvent;
     }
 
-    private Chart Chart => _resources.Chart;
-    private void Print(object obj)
+    private void OnKeyDown(ChartKeyboardEventArgs args)
     {
-        _resources.Print(obj);
+        var isCtrlKey = args.Key == Key.LeftCtrl || args.Key == Key.RightCtrl;
+        var isShiftKey = args.Key == Key.LeftShift || args.Key == Key.RightShift;
+
+        // Another key: no modifier is held for a click.
+        if (!isCtrlKey && !isShiftKey)
+        {
+            Release();
+            return;
+        }
+
+        Hold(isCtrlKey || args.CtrlKey, isShiftKey || args.ShiftKey);
+    }
+
+    private void OnMouseEvent(ChartMouseEventArgs args)
+    {
+        if (args.CtrlKey || args.ShiftKey)
+            Hold(args.CtrlKey, args.ShiftKey);
+        else
+            Release();
+    }
+
+    private void Hold(bool ctrl, bool shift)
+    {
+        _ctrl = ctrl;
+        _shift = shift;
+        _lastSign = DateTime.UtcNow;
+    }
+
+    private void Release()
+    {
+        _ctrl = false;
+        _shift = false;
+        _lastSign = DateTime.MinValue;
+    }
+
+    private bool IsHeld(DateTime now)
+    {
+        var elapsed = (now - _lastSign).TotalMilliseconds;
+
+        return elapsed >= 0 && elapsed <= HeldMilliseconds;
+    }
+
+    /// <summary>The number of steps for a +/- button click at this moment: 1, 10, 100, or 1000.</summary>
+    public double Multiplier()
+    {
+        if (!IsHeld(DateTime.UtcNow))
+            return 1;
+
+        if (_ctrl && _shift)
+            return CtrlShiftMultiplier;
+
+        if (_ctrl)
+            return CtrlMultiplier;
+
+        return _shift ? ShiftMultiplier : 1;
+    }
+
+    /// <summary>
+    /// The multiplier for the +/- button click being handled.
+    /// Call once per click: a multiplied click counts as a sign that the keys are still held.
+    /// </summary>
+    public double MultiplierForClick()
+    {
+        var multiplier = Multiplier();
+
+        if (multiplier > 1)
+            _lastSign = DateTime.UtcNow;
+
+        return multiplier;
     }
 }

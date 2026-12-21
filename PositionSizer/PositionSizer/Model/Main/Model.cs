@@ -13,6 +13,9 @@ public interface IModelResources
     bool InputCalculateUnadjustedPositionSize { get; }
     bool InputSurpassBrokerMaxPositionSizeWithMultipleTrades { get; }
     bool InputUseCommissionToSetTpDistance { get; }
+    bool InputCapPositionSizeBasedOnAvailableMargin { get; }
+    RoundingMode InputRoundingPositionSizeAndPotentialReward { get; }
+    TimeFrame InputAtrTimeFrame { get; }
     //--
     Symbol Symbol { get; }
     Symbols Symbols { get; }
@@ -35,6 +38,9 @@ public partial class Model : IModel
     private bool InputCalculateUnadjustedPositionSize => _resources.InputCalculateUnadjustedPositionSize;
     private bool InputSurpassBrokerMaxPositionSizeWithMultipleTrades => _resources.InputSurpassBrokerMaxPositionSizeWithMultipleTrades;
     private bool InputUseCommissionToSetTpDistance => _resources.InputUseCommissionToSetTpDistance;
+    private bool InputCapPositionSizeBasedOnAvailableMargin => _resources.InputCapPositionSizeBasedOnAvailableMargin;
+    private RoundingMode InputRoundingPositionSizeAndPotentialReward => _resources.InputRoundingPositionSizeAndPotentialReward;
+    private TimeFrame InputAtrTimeFrame => _resources.InputAtrTimeFrame;
     private IAccount Account => _resources.Account;
     private Positions Positions => _resources.Positions;
     private TimeFrame TimeFrame => _resources.TimeFrame;
@@ -90,6 +96,9 @@ public partial class Model : IModel
     public StopLoss StopLoss { get; set; }
     public TradeSize TradeSize { get; set; }
     public bool HideLines { get; set; }
+
+    /// <summary>Whether the Costs side panel is shown. One of the saved settings.</summary>
+    public bool ShowCostsPanel { get; set; }
     
     public AccountSize AccountSize { get; set; }
 
@@ -182,17 +191,49 @@ public partial class Model : IModel
     //     ModelUpdated?.Invoke(this, EventArgs.Empty);
     // }
     
+    /// <summary>
+    /// The one place where the account size is calculated, with the rules of MT5.
+    /// Balance: the custom balance when it is set, otherwise the account balance.
+    /// Equity: the account equity (a custom balance is ignored).
+    /// Balance - CPR: the same as Balance, less the current portfolio risk.
+    /// Additional funds are added in every mode, unless a custom balance is set.
+    /// </summary>
+    /// <param name="currentPortfolioRisk">For the Balance - CPR mode only; not subtracted when it is not a finite number.</param>
+    public void RefreshAccountSizeValue(double currentPortfolioRisk)
+    {
+        var balance = AccountSize.IsCustomBalance ? AccountSize.CustomBalance : Account.Balance;
+        double value;
+
+        switch (AccountSize.Mode)
+        {
+            case AccountSizeMode.Equity:
+                value = Account.Equity;
+                break;
+            case AccountSizeMode.Balance:
+                value = balance;
+                break;
+            case AccountSizeMode.BalanceCpr:
+                value = balance;
+
+                if (!double.IsNaN(currentPortfolioRisk) && !double.IsInfinity(currentPortfolioRisk))
+                    value -= currentPortfolioRisk;
+
+                break;
+            default:
+                throw new ArgumentOutOfRangeException();
+        }
+
+        if (!AccountSize.IsCustomBalance)
+            value += AccountSize.AdditionalFunds;
+
+        AccountSize.Value = value;
+    }
+
     public void UpdateAccountSizeMode(AccountSizeMode newMode, double currentPortfolioRisk, RoundingMode roundingMode)
     {
         AccountSize.Mode = newMode;
 
-        AccountSize.Value = AccountSize.Mode switch
-        {
-            AccountSizeMode.Equity => Account.Equity,
-            AccountSizeMode.Balance => Account.Balance,
-            AccountSizeMode.BalanceCpr => Account.Balance - currentPortfolioRisk,
-            _ => throw new ArgumentOutOfRangeException()
-        };
+        RefreshAccountSizeValue(currentPortfolioRisk);
 
         UpdateWithRiskInCurrency(AccountSize.Value * (TradeSize.RiskPercentage / 100.0), roundingMode);
     }
@@ -205,7 +246,9 @@ public partial class Model : IModel
         if (AccountSize.Mode != AccountSizeMode.Balance)
             return;
         
-        AccountSize.Value = newValue;
+        // A typed account size is the custom balance, and 0 switches it off, as in MT5.
+        AccountSize.CustomBalance = newValue > 0 ? newValue : 0;
+        RefreshAccountSizeValue(CurrentPortfolio?.RiskCurrency ?? 0);
 
         switch (TradeSize.LastRiskValueChanged)
         {
@@ -225,16 +268,7 @@ public partial class Model : IModel
 
     public void UpdateAccountSizeValue(RoundingMode roundingMode)
     {
-        if (AccountSize.IsCustomBalance)
-            return;
-        
-        AccountSize.Value = AccountSize.Mode switch
-        {
-            AccountSizeMode.Equity => Account.Equity,
-            AccountSizeMode.Balance => Account.Balance,
-            AccountSizeMode.BalanceCpr => Account.Balance - CurrentPortfolio.RiskCurrency,
-            _ => throw new ArgumentOutOfRangeException()
-        };
+        RefreshAccountSizeValue(CurrentPortfolio?.RiskCurrency ?? 0);
         
         switch (TradeSize.LastRiskValueChanged)
         {
@@ -275,46 +309,98 @@ public partial class Model : IModel
 
     #region FromAppStateModel
 
-    public string Trade(Symbol symbol)
+    /// <summary>
+    /// The number of decimal places that lots are shown with: those of the volume step, as in MT5.
+    /// Eight with "Calculate Unadjusted Position Size".
+    /// </summary>
+    public int LotsDigits()
+    {
+        if (InputCalculateUnadjustedPositionSize)
+            return 8;
+
+        var stepInLots = Symbol.VolumeInUnitsToQuantity(Symbol.VolumeInUnitsStep);
+
+        // No usable step: two decimal places.
+        if (!(stepInLots > 0) || double.IsInfinity(stepInLots))
+            return 2;
+
+        return Math.Min(8, BotTools.CountDecimals(stepInLots));
+    }
+
+    /// <summary>
+    /// The text of the trade confirmation, with the same lines as in MT5 (CheckConfirmation).
+    /// Asked for after all the checks, so the size is the one that will be sent.
+    /// </summary>
+    /// <param name="symbol">The symbol to trade.</param>
+    /// <param name="lots">The final total size of the trade in lots.</param>
+    /// <param name="numberOfOrders">The number of orders that the size will be sent in.</param>
+    public string Trade(Symbol symbol, double lots, int numberOfOrders)
+    {
+        return Trade(symbol, lots, numberOfOrders, OrderType, EntryPrice, double.NaN);
+    }
+
+    /// <summary>The same for the pending order that an Instant order is converted to (PositionSizer.ConvertToPendingAndTrade()).</summary>
+    /// <param name="symbol">The symbol to trade.</param>
+    /// <param name="lots">The final total size of the trade in lots.</param>
+    /// <param name="numberOfOrders">The number of orders that the size will be sent in.</param>
+    /// <param name="orderType">The type of the order to send.</param>
+    /// <param name="entryPrice">Its entry price.</param>
+    /// <param name="orderRisk">Its risk in the account currency; NaN means the risk of the panel, scaled to the size.</param>
+    public string Trade(Symbol symbol, double lots, int numberOfOrders, OrderType orderType, double entryPrice, double orderRisk)
     {
         var sb = new StringBuilder();
+        var priceFormat = $"0.{new string('0', symbol.Digits)}";
+        // With the decimal places of the volume step.
+        var size = lots.ToString("F" + LotsDigits());
+        // Risk and margin are known for the calculated size and are scaled to the size that is sent.
+        var sizeRatio = TradeSize.Lots > 0 ? lots / TradeSize.Lots : 1;
+        var risk = double.IsNaN(orderRisk) ? TradeSize.RiskInCurrencyResult * sizeRatio : orderRisk;
+        var margin = PositionMargin * sizeRatio;
 
-        sb.AppendLine($"Order: {TradeType} {OrderType}");
-            
-        if (TakeProfits.List.Any(x => x.Pips != 0))
+        // The lines are built from translated pieces, as in MT5 (CheckConfirmation).
+        var directionText = TradeType == TradeType.Buy ? Tr.MESSAGE_BUY : Tr.MESSAGE_SELL;
+        var orderTypeText = orderType == OrderType.Pending
+            ? Tr.BUTTON_ORDER_TYPE_PENDING
+            : orderType == OrderType.StopLimit ? Tr.BUTTON_ORDER_TYPE_STOPLIMIT : Tr.BUTTON_ORDER_TYPE_INSTANT;
+
+        sb.AppendLine($"{Tr.MESSAGE_ORDER}: {directionText} {orderTypeText}");
+        sb.AppendLine(numberOfOrders > 1
+            ? $"{Tr.MESSAGE_SIZE}: {size} ({Tr.MESSAGE_MULTIPLE})"
+            : $"{Tr.MESSAGE_SIZE}: {size}");
+
+        var accountLabel = Tr.BUTTON_ACCOUNT_BALANCE;
+
+        if (AccountSize.Mode == AccountSizeMode.Equity)
+            accountLabel = Tr.BUTTON_ACCOUNT_EQUITY;
+        else if (AccountSize.Mode == AccountSizeMode.BalanceCpr)
+            accountLabel = Tr.BUTTON_BALANCE_MINUS_CPR;
+
+        sb.AppendLine($"{accountLabel}: {AccountSize.Value:F2} {Account.Asset.Name}")
+            .AppendLine($"{Tr.LABEL_RISK}: {risk:F2} {Account.Asset.Name}")
+            .AppendLine($"{Tr.TAB_BUTTON_MARGIN}: {margin:F2} {Account.Asset.Name}");
+
+        if (orderType == OrderType.StopLimit)
+            sb.AppendLine($"{Tr.LABEL_STOPPRICE}: {StopLimitPrice.ToString(priceFormat)}");
+
+        sb.AppendLine($"{Tr.LABEL_ENTRY}: {entryPrice.ToString(priceFormat)}");
+
+        if (!DoNotApplyStopLoss)
+            sb.AppendLine($"{Tr.LABEL_STOPLOSS}: {StopLoss.Price.ToString(priceFormat)}");
+
+        // Only the take-profits that will be sent: not the unset or invalid ones.
+        var sentTakeProfits = TakeProfits.List.Where((x, i) => x.Pips != 0 && !IsTakeProfitInvalid(i, entryPrice)).ToList();
+
+        if (!DoNotApplyTakeProfit && sentTakeProfits.Count > 0)
         {
-            //first lot that is seen is the one which has TP != 0, so it's the tradezie x its distribution %
-            var firstTakeProfit = TakeProfits.List.First(x => x.Pips != 0);
-            var lotSize = firstTakeProfit.Distribution * TradeSize.Lots / 100.0;
-            var numberOfTakeProfits = TakeProfits.List.Count(x => x.Pips != 0);
-
-            if (numberOfTakeProfits == 1)
-                sb.AppendLine($"Size: {lotSize:F2} lots");
+            if (sentTakeProfits.Count == 1)
+                sb.AppendLine($"{Tr.LABEL_TAKEPROFIT}: {sentTakeProfits[0].Price.ToString(priceFormat)}");
             else
-                sb.AppendLine($"Size: {lotSize:F2} lots (multiple)");
+                sb.AppendLine($"{Tr.LABEL_TAKEPROFIT}: {sentTakeProfits[0].Price.ToString(priceFormat)} ({Tr.MESSAGE_MULTIPLE})");
         }
-        
-        sb.AppendLine($"Account Balance: {AccountSize.Value:F2} {Account.Asset.Name}")
-            .AppendLine($"Risk: {TradeSize.RiskInCurrency:F2} {Account.Asset.Name}")
-            .AppendLine($"Margin: {PositionMargin:F2} {Account.Asset.Name}")
-            .AppendLine($"Entry: {EntryPrice.ToString($"0.{new string('0', symbol.Digits)}")}");
 
-        if (!StopLoss.Blocked)
-            sb.AppendLine($"Stop Loss: {StopLoss.Price.ToString($"0.{new string('0', symbol.Digits)}")}");
-
-        if (TakeProfits.List.Any(x => x.Pips != 0))
-        {
-            var firstTakeProfit = TakeProfits.List.First(x => x.Pips != 0);
-            var numberOfTakeProfits = TakeProfits.List.Count(x => x.Pips != 0);
-
-            if (numberOfTakeProfits == 1)
-                sb.AppendLine($"Take Profit: {firstTakeProfit.Price.ToString($"0.{new string('0', symbol.Digits)}")}");
-            else
-                sb.AppendLine($"Take Profits: {firstTakeProfit.Price.ToString($"0.{new string('0', symbol.Digits)}")} (multiple)");
-        }
-                
-        // if (!MainModel.TakeProfit.Blocked)
-        //     sb.AppendLine($"Take Profit: {MainModel.TakeProfit.Price.ToString($"0.{new string('0', symbol.Digits)}")}");
+        // The expiration time is counted from the moment the orders are sent.
+        if (orderType != OrderType.Instant && ExpirationSeconds != 0)
+            sb.AppendLine($"{Tr.LABEL_EXPIRY}: {ExpirationSeconds} {Tr.CT_LABEL_SECONDS_SHORT}");
 
         return sb.ToString();
     }

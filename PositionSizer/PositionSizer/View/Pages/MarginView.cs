@@ -11,6 +11,7 @@ public interface IMarginViewResources
 {
     IAccount Account { get; }
     Symbol Symbol { get; }
+    IModel Model { get; }
     CustomStyle CustomStyle { get; }
     IAssetConverter AssetConverter { get; }
     bool InputShowAdditionalMarginSettings { get; }
@@ -20,6 +21,7 @@ public interface IMarginViewResources
     XTextBoxIntNumericUpDown MakeTextBoxIntNumeric(int defaultValue, int changeByFactor, EventHandler<ControlValueUpdatedEventArgs<int>> valueUpdatedHandler);
     XTextBoxString MakeTextBoxString(string defaultValue, EventHandler<ControlValueUpdatedEventArgs<string>> valueUpdatedHandler);
     bool InputDarkMode { get; }
+    Button MakeCostsButton(WindowActive tab);
 }
 
 public class LeverageDisplayChangedEventArgs : EventArgs
@@ -93,9 +95,17 @@ public class MarginView : Button, IMarginViewResources
     /// </summary>
     private readonly XTextBoxDouble _customLeverageTextBox;
 
+    /// <summary>"(Symbol = 1:N)": the leverage that the planned position really gets, see Model.SymbolLeverage.</summary>
+    private readonly TextBlock _symbolLeverageTextBlock;
+
+    // With "Show Additional Margin Settings": the three portfolio filters and the margins of the current portfolio, the potential portfolio, and the planned position.
+    private readonly PortfolioFiltersView _portfolioFilters;
+    private readonly XTextBoxDouble _currentPortfolioMarginTextBox;
     private readonly XTextBoxDouble _marginUtilizedCurrentTextBox;
-    private readonly XTextBoxDouble _marginUtilizedPositionTextBox;
+    private readonly XTextBoxDouble _potentialPortfolioMarginTextBox;
     private readonly XTextBoxDouble _marginUtilizedFutureTextBox;
+    private readonly XTextBoxDouble _plannedPositionMarginTextBox;
+    private readonly XTextBoxDouble _marginUtilizedPositionTextBox;
     private readonly RadioButton _balanceBaseRadioButton;
     private readonly RadioButton _startingBalanceBaseRadioButton;
     private readonly RadioButton _freeMarginBaseRadioButton;
@@ -108,6 +118,10 @@ public class MarginView : Button, IMarginViewResources
     public event EventHandler<LeverageDisplayChangedEventArgs> LeverageDisplayChanged;
     public event EventHandler<MarginUtilizationBaseChangedEventArgs> MarginUtilizationBaseChanged;
     public event EventHandler<ControlValueUpdatedEventArgs<double>> MubStartingBalanceChanged;
+    // The three portfolio filters: the same events as those of the Risk tab.
+    public event EventHandler<IncludeOrdersModeChangedEventArgs> IncludeOrdersModeChanged;
+    public event EventHandler<IncludeSymbolsModeChangedEventArgs> IncludeSymbolsModeChanged;
+    public event EventHandler<IncludeDirectionsModeChangedEventArgs> IncludeDirectionsModeChanged;
 
     public MarginView(IMarginViewResources resources)
     {
@@ -117,7 +131,7 @@ public class MarginView : Button, IMarginViewResources
         Content = _grid;
 
         var columnCount = _showAdditionalMarginSettings ? 5 : 4;
-        var rowCount = _showAdditionalMarginSettings ? 11 : 7;
+        var rowCount = _showAdditionalMarginSettings ? 16 : 7;
 
         _grid.AddColumns(columnCount);
         _grid.AddRows(rowCount);
@@ -125,7 +139,7 @@ public class MarginView : Button, IMarginViewResources
 
         var row = 0;
 
-        var positionMarginTextBlock = MakeTextBlock("Position Margin:");
+        var positionMarginTextBlock = MakeTextBlock(Tr.LABEL_POSITION_MARGIN + ":");
 
         _grid.AddChild(positionMarginTextBlock, row, 0, 1, 2);
 
@@ -141,7 +155,7 @@ public class MarginView : Button, IMarginViewResources
 
         row++;
 
-        var futureUsedMarginTextBlock = MakeTextBlock("Future Used Margin:");
+        var futureUsedMarginTextBlock = MakeTextBlock(Tr.LABEL_FUTURE_USED_MARGIN + ":");
 
         _grid.AddChild(futureUsedMarginTextBlock, row, 0, 1, 2);
 
@@ -157,7 +171,7 @@ public class MarginView : Button, IMarginViewResources
 
         row++;
 
-        _futureFreeMarginTextBlock = MakeTextBlock("Future Free Margin:");
+        _futureFreeMarginTextBlock = MakeTextBlock(Tr.LABEL_FUTURE_FREE_MARGIN + ":");
 
         _grid.AddChild(_futureFreeMarginTextBlock, row, 0, 1, 2);
 
@@ -173,7 +187,7 @@ public class MarginView : Button, IMarginViewResources
 
         row++;
 
-        var customLeverageTextBlock = MakeTextBlock("Custom Leverage = 1:");
+        var customLeverageTextBlock = MakeTextBlock(Tr.LABEL_CUSTOM_LEVERAGE + " = 1:");
 
         _grid.AddChild(customLeverageTextBlock, row, 0, 1, 2);
 
@@ -184,28 +198,34 @@ public class MarginView : Button, IMarginViewResources
 
         _grid.AddChild(_customLeverageTextBox, row, 2, 1, _showAdditionalMarginSettings ? 2 : 1);
 
-        var defaultLeverageTextBlock = MakeTextBlock($"(Default = 1:{Account.PreciseLeverage})");
+        var defaultLeverageTextBlock = MakeTextBlock("(" + Tr.LABEL_DEFAULT + " = 1:" + Account.PreciseLeverage + ")");
 
         defaultLeverageTextBlock.Margin = new Thickness(0, 0, 0, 0);
 
-        _grid.AddChild(defaultLeverageTextBlock, row, LeverageInfoColumn);
+        // This text and the symbol leverage text in the next row span to the right edge of the tab.
+        var leverageInfoColumnSpan = columnCount - LeverageInfoColumn;
+
+        _grid.AddChild(defaultLeverageTextBlock, row, LeverageInfoColumn, 1, leverageInfoColumnSpan);
 
         row++;
 
-        var marginLevelTextBlock = MakeTextBlock($"(Symbol = 1:{Symbol.DynamicLeverage[0].Leverage})");
+        // Filled in Update() from the margin of the planned position.
+        _symbolLeverageTextBlock = MakeTextBlock("(" + Tr.LABEL_SYMBOL + " = 1:?)");
 
-        marginLevelTextBlock.Margin = new Thickness(0, 0, 0, 0);
+        _symbolLeverageTextBlock.Margin = new Thickness(0, 0, 0, 0);
 
-        _grid.AddChild(marginLevelTextBlock, row, LeverageInfoColumn);
+        _grid.AddChild(_symbolLeverageTextBlock, row, LeverageInfoColumn, 1, leverageInfoColumnSpan);
 
         row++;
 
-        var maxPositionSizeByMargin = MakeTextBlock("Max Pos. Size By Margin:");
+        var maxPositionSizeByMargin = MakeTextBlock(Tr.LABEL_MAX_PS_BY_MARGIN + ":");
 
         _grid.AddChild(maxPositionSizeByMargin, row, 0, 1, 2);
 
-        _maxPositionSizeByMarginTextBox = MakeTextBoxDouble(0, 2, (_, _) => { });
+        _maxPositionSizeByMarginTextBox = MakeTextBoxDouble(0, Model.LotsDigits(), (_, _) => { });
         _maxPositionSizeByMarginTextBox.SetCustomStyle(CustomStyle);
+        // The figure is calculated, not an input, as in MT5.
+        _maxPositionSizeByMarginTextBox.IsReadOnly = true;
         _maxPositionSizeByMarginTextBox.ChangeWriteAreaWidth(UtilizationTextBoxWriteAreaWidth);
         _maxPositionSizeByMarginTextBox.HorizontalAlignment = HorizontalAlignment.Left;
         _maxPositionSizeByMarginTextBox.TextAlignment = TextAlignment.Right;
@@ -216,40 +236,70 @@ public class MarginView : Button, IMarginViewResources
 
         if (_showAdditionalMarginSettings)
         {
-            var currentHeaderTextBlock = MakeTextBlock("Current");
-            currentHeaderTextBlock.HorizontalAlignment = HorizontalAlignment.Center;
-            _grid.AddChild(currentHeaderTextBlock, row, 2);
+            // The three filters of the Risk tab, as in MT5 since 3.17.
+            // They decide which positions and pending orders the two portfolio figures are calculated from.
+            _portfolioFilters = new PortfolioFiltersView("Margin", CustomStyle, UtilizationColumnWidth);
+            _portfolioFilters.IncludeOrdersModeChanged += (_, e) => IncludeOrdersModeChanged?.Invoke(this, e);
+            _portfolioFilters.IncludeSymbolsModeChanged += (_, e) => IncludeSymbolsModeChanged?.Invoke(this, e);
+            _portfolioFilters.IncludeDirectionsModeChanged += (_, e) => IncludeDirectionsModeChanged?.Invoke(this, e);
+            _portfolioFilters.AddTo(_grid, row, 0, 2, 2, 3);
+            _portfolioFilters.Update(Model);
 
-            var positionHeaderTextBlock = MakeTextBlock("Position");
-            positionHeaderTextBlock.HorizontalAlignment = HorizontalAlignment.Center;
-            _grid.AddChild(positionHeaderTextBlock, row, 3);
+            row += 3;
 
-            var futureHeaderTextBlock = MakeTextBlock("Future");
-            futureHeaderTextBlock.HorizontalAlignment = HorizontalAlignment.Center;
-            _grid.AddChild(futureHeaderTextBlock, row, 4);
+            // Then three rows, each with an amount in the account currency and its percentage of the base.
+            var marginCurrencyHeaderTextBlock = MakeTextBlock(Tr.TAB_BUTTON_MARGIN + " " + Account.Asset.Name);
+            marginCurrencyHeaderTextBlock.HorizontalAlignment = HorizontalAlignment.Center;
+            _grid.AddChild(marginCurrencyHeaderTextBlock, row, 2);
+
+            var marginPercentageHeaderTextBlock = MakeTextBlock(Tr.TAB_BUTTON_MARGIN + " %");
+            marginPercentageHeaderTextBlock.HorizontalAlignment = HorizontalAlignment.Center;
+            _grid.AddChild(marginPercentageHeaderTextBlock, row, 3);
 
             row++;
 
-            var marginUtilizedPercTextBlock = MakeTextBlock("Margin utilization, %");
-            _grid.AddChild(marginUtilizedPercTextBlock, row, 0, 1, 2);
+            // The maximum margin that the filtered positions and pending orders can need, see Model.CalculatePortfolioMargin().
+            var currentPortfolioTextBlock = MakeTextBlock(Tr.LABEL_CURRENT_PORTFOLIO + ":");
+            _grid.AddChild(currentPortfolioTextBlock, row, 0, 1, 2);
+
+            _currentPortfolioMarginTextBox = MakeMarginAmountTextBox();
+            _grid.AddChild(_currentPortfolioMarginTextBox, row, 2);
 
             _marginUtilizedCurrentTextBox = MakeUtilizationTextBox();
-            _grid.AddChild(_marginUtilizedCurrentTextBox, row, 2);
+            _grid.AddChild(_marginUtilizedCurrentTextBox, row, 3);
+
+            row++;
+
+            // The same with the planned position.
+            var potentialPortfolioTextBlock = MakeTextBlock(Tr.LABEL_POTENTIAL_PORTFOLIO + ":");
+            _grid.AddChild(potentialPortfolioTextBlock, row, 0, 1, 2);
+
+            _potentialPortfolioMarginTextBox = MakeMarginAmountTextBox();
+            _grid.AddChild(_potentialPortfolioMarginTextBox, row, 2);
+
+            _marginUtilizedFutureTextBox = MakeUtilizationTextBox();
+            _grid.AddChild(_marginUtilizedFutureTextBox, row, 3);
+
+            row++;
+
+            // The planned position alone, see Model.PlannedPositionMargin().
+            var plannedPositionTextBlock = MakeTextBlock(Tr.LABEL_PLANNED_POSITION + ":");
+            _grid.AddChild(plannedPositionTextBlock, row, 0, 1, 2);
+
+            _plannedPositionMarginTextBox = MakeMarginAmountTextBox();
+            _grid.AddChild(_plannedPositionMarginTextBox, row, 2);
 
             _marginUtilizedPositionTextBox = MakeUtilizationTextBox();
             _grid.AddChild(_marginUtilizedPositionTextBox, row, 3);
 
-            _marginUtilizedFutureTextBox = MakeUtilizationTextBox();
-            _grid.AddChild(_marginUtilizedFutureTextBox, row, 4);
-
             row++;
 
-            var baseTextBlock = MakeTextBlock("Base:");
+            var baseTextBlock = MakeTextBlock(Tr.LABEL_MU_BASE + ":");
             _grid.AddChild(baseTextBlock, row, 0, 1, 2);
 
-            _balanceBaseRadioButton = MakeBaseRadioButton("Balance", MarginUtilizationBase.Balance);
-            _startingBalanceBaseRadioButton = MakeBaseRadioButton("Start. balance", MarginUtilizationBase.StartingBalance);
-            _freeMarginBaseRadioButton = MakeBaseRadioButton("Free margin", MarginUtilizationBase.FreeMargin);
+            _balanceBaseRadioButton = MakeBaseRadioButton(Tr.RGP_MU_BALANCE, MarginUtilizationBase.Balance);
+            _startingBalanceBaseRadioButton = MakeBaseRadioButton(Tr.RGP_MU_STARTING_BALANCE, MarginUtilizationBase.StartingBalance);
+            _freeMarginBaseRadioButton = MakeBaseRadioButton(Tr.RGP_MU_FREE_MARGIN, MarginUtilizationBase.FreeMargin);
 
             var baseRadioPanel = new StackPanel
             {
@@ -265,7 +315,7 @@ public class MarginView : Button, IMarginViewResources
 
             row++;
 
-            _baseValueLabelTextBlock = MakeTextBlock($"Base value, {Account.Asset.Name}:");
+            _baseValueLabelTextBlock = MakeTextBlock(Tr.LABEL_MU_BASE_CURRENCY + ", " + Account.Asset.Name + ":");
             _grid.AddChild(_baseValueLabelTextBlock, row, 0, 1, 2);
 
             _baseValueTextBox = MakeTextBoxDouble(0, Account.Asset.Digits, OnBaseValueTextBoxOnTextUpdatedAndValid);
@@ -280,9 +330,13 @@ public class MarginView : Button, IMarginViewResources
         }
         else
         {
+            _portfolioFilters = null;
+            _currentPortfolioMarginTextBox = null;
             _marginUtilizedCurrentTextBox = null;
-            _marginUtilizedPositionTextBox = null;
+            _potentialPortfolioMarginTextBox = null;
             _marginUtilizedFutureTextBox = null;
+            _plannedPositionMarginTextBox = null;
+            _marginUtilizedPositionTextBox = null;
             _balanceBaseRadioButton = null;
             _startingBalanceBaseRadioButton = null;
             _freeMarginBaseRadioButton = null;
@@ -295,6 +349,9 @@ public class MarginView : Button, IMarginViewResources
         earnForexTextBlock.ForegroundColor = InputDarkMode ? Color.LightGreen : Color.Green;
 
         _grid.AddChild(earnForexTextBlock, row, 0);
+
+        // The button of the Costs side panel, at the right of the row of the website address.
+        _grid.AddChild(MakeCostsButton(WindowActive.Margin), row, 2, 1, columnCount - 2);
 
         for (var i = 0; i < row; i++)
             _grid.Rows[i].SetHeightInPixels(28);
@@ -318,6 +375,18 @@ public class MarginView : Button, IMarginViewResources
     private XTextBoxDouble MakeUtilizationTextBox()
     {
         var textBox = MakeTextBoxDouble(0, 2, (_, _) => { });
+        textBox.SetCustomStyle(CustomStyle);
+        textBox.IsReadOnly = true;
+        textBox.ChangeWriteAreaWidth(UtilizationTextBoxWriteAreaWidth);
+        textBox.HorizontalAlignment = HorizontalAlignment.Left;
+        textBox.TextAlignment = TextAlignment.Right;
+        return textBox;
+    }
+
+    /// <summary>A field for a margin in the account currency, as wide as the percentage field next to it.</summary>
+    private XTextBoxDouble MakeMarginAmountTextBox()
+    {
+        var textBox = MakeTextBoxDouble(0, Account.Asset.Digits, (_, _) => { });
         textBox.SetCustomStyle(CustomStyle);
         textBox.IsReadOnly = true;
         textBox.ChangeWriteAreaWidth(UtilizationTextBoxWriteAreaWidth);
@@ -375,12 +444,21 @@ public class MarginView : Button, IMarginViewResources
 
             _maxPositionSizeByMarginTextBox.SetValueWithoutTriggeringEvent(model.MaxPositionSizeByMargin);
 
+            if (model.SymbolLeverage > 0)
+                _symbolLeverageTextBlock.Text = "(" + Tr.LABEL_SYMBOL + " = 1:" + FormatLeverage(model.SymbolLeverage) + ")";
+
             if (!_showAdditionalMarginSettings)
                 return;
 
+            _portfolioFilters.Update(model);
+
+            // The two portfolio rows show the last calculation of the presenter (PositionSizer.IsPortfolioMarginShown).
+            _currentPortfolioMarginTextBox.SetValueWithoutTriggeringEvent(model.GetPortfolioMargin());
             _marginUtilizedCurrentTextBox.SetValueWithoutTriggeringEvent(model.MarginUtilizedCurrent);
-            _marginUtilizedPositionTextBox.SetValueWithoutTriggeringEvent(model.MarginUtilizedPosition);
+            _potentialPortfolioMarginTextBox.SetValueWithoutTriggeringEvent(model.GetPotentialPortfolioMargin());
             _marginUtilizedFutureTextBox.SetValueWithoutTriggeringEvent(model.MarginUtilizedFuture);
+            _plannedPositionMarginTextBox.SetValueWithoutTriggeringEvent(model.PlannedPositionMargin());
+            _marginUtilizedPositionTextBox.SetValueWithoutTriggeringEvent(model.MarginUtilizedPosition);
 
             SyncBaseRadioButtons(model.MarginUtilizationBase);
             UpdateBaseValueControls(model);
@@ -400,7 +478,7 @@ public class MarginView : Button, IMarginViewResources
 
     private void UpdateBaseValueControls(IModel model)
     {
-        _baseValueLabelTextBlock.Text = $"Base value, {Account.Asset.Name}:";
+        _baseValueLabelTextBlock.Text = Tr.LABEL_MU_BASE_CURRENCY + ", " + Account.Asset.Name + ":";
 
         var isStartingBalance = model.MarginUtilizationBase == MarginUtilizationBase.StartingBalance;
         _baseValueTextBox.IsReadOnly = !isStartingBalance;
@@ -409,6 +487,16 @@ public class MarginView : Button, IMarginViewResources
             _baseValueTextBox.SetValueWithoutTriggeringEvent(model.MubStartingBalance);
         else
             _baseValueTextBox.SetValueWithoutTriggeringEvent(model.MarginUtilizationBaseValue);
+    }
+
+    /// <summary>Formats the leverage: no decimals when they are less than 1% of the value, otherwise two at most.</summary>
+    private static string FormatLeverage(double leverage)
+    {
+        var rounded = Math.Round(leverage);
+
+        return Math.Abs(leverage - rounded) / leverage < 0.01
+            ? rounded.ToString("F0")
+            : leverage.ToString("0.##");
     }
 
     private TextBlock MakeTextBlock(string text) =>
@@ -423,6 +511,7 @@ public class MarginView : Button, IMarginViewResources
 
     public IAccount Account => _resources.Account;
     public Symbol Symbol => _resources.Symbol;
+    public IModel Model => _resources.Model;
     public CustomStyle CustomStyle => _resources.CustomStyle;
     public IAssetConverter AssetConverter => _resources.AssetConverter;
     public bool InputShowAdditionalMarginSettings => _resources.InputShowAdditionalMarginSettings;
@@ -454,9 +543,10 @@ public class MarginView : Button, IMarginViewResources
 
     public bool InputDarkMode => _resources.InputDarkMode;
 
+    public Button MakeCostsButton(WindowActive tab) => _resources.MakeCostsButton(tab);
+
     public void TrySaveTextBoxesContent()
     {
-        _maxPositionSizeByMarginTextBox.TryValidateText();
         _customLeverageTextBox.TryValidateText();
 
         if (_showAdditionalMarginSettings && _baseValueTextBox is { IsReadOnly: false })

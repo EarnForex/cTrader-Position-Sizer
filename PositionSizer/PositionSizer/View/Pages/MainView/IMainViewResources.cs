@@ -33,7 +33,8 @@ public interface IMainViewResources
     XTextBoxIntNumericUpDown MakeTextBoxIntNumeric(int defaultValue, int changeByFactor, EventHandler<ControlValueUpdatedEventArgs<int>> valueUpdatedHandler);
     XTextBoxString MakeTextBoxString(string defaultValue, EventHandler<ControlValueUpdatedEventArgs<string>> valueUpdatedHandler);
     Button MakeButton(string text);
-    //KeyMultiplierFeature KeyMultiplierFeature { get; }
+    Button MakeCostsButton(WindowActive tab);
+    double KeyStepMultiplier();
     bool InputDarkMode { get; }
     Color InputLongButtonColor { get; }
     Color InputShortButtonColor { get; }

@@ -24,6 +24,19 @@ public class XTextBoxDoubleNumeric : XTextBoxNumeric<double>
     public event EventHandler DigitsChanged;
     public event EventHandler OnAfterClick;
 
+    /// <summary>
+    /// The number of steps that a click on the + or - button changes the value by.
+    /// Null: one step.
+    /// </summary>
+    public Func<double> StepMultiplier { get; set; }
+
+    private double CurrentStepMultiplier()
+    {
+        var multiplier = StepMultiplier?.Invoke() ?? 1;
+
+        return multiplier > 1 ? multiplier : 1;
+    }
+
     public XTextBoxDoubleNumeric(double defaultValue, int digits, double changeByFactor) : base(defaultValue, changeByFactor)
     {
         Digits = digits;
@@ -103,7 +116,7 @@ public class XTextBoxDoubleNumeric : XTextBoxNumeric<double>
 
         OnIncrementButtonClicked();
 
-        Value += ChangeByFactor;
+        Value += ChangeByFactor * CurrentStepMultiplier();
 
         OnAfterClick?.Invoke(this, EventArgs.Empty);
     }
@@ -115,7 +128,13 @@ public class XTextBoxDoubleNumeric : XTextBoxNumeric<double>
 
         OnDecrementButtonClicked();
 
-        Value -= ChangeByFactor;
+        var step = ChangeByFactor * CurrentStepMultiplier();
+
+        // A multiplied step that would take the value to zero or below is replaced with a plain step.
+        if (Value - step <= 0)
+            step = ChangeByFactor;
+
+        Value -= step;
 
         OnAfterClick?.Invoke(this, EventArgs.Empty);
     }

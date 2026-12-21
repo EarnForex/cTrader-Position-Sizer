@@ -30,6 +30,10 @@ public class TrailingStop : IRiskManager, ITrailingStopResources
     {
         foreach (var pos in PositionsByLabel)
         {
+            // Only positions of the chart symbol, as in MT5.
+            if (pos.SymbolName != Symbol.Name)
+                continue;
+
             if (Model.TrailingStopPips == 0)
                 continue;
             

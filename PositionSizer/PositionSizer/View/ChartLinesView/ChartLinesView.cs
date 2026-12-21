@@ -29,6 +29,10 @@ public class ChartLinesView : IChartLinesViewResources
     private DateTime _lastTimeChecked;
     private double _furtherXCoordinate;
     private Button _tradeButton;
+    // Whether the Trade button is on the chart, and its bar and price.
+    private bool _tradeButtonIsOnChart;
+    private int _tradeButtonBarIndex;
+    private double _tradeButtonPrice;
 
     public IEnumerable<ChartHorizontalLine> HorizontalLines =>
         new[]
@@ -203,12 +207,14 @@ public class ChartLinesView : IChartLinesViewResources
         if (InputAdditionalTradeButtons is AdditionalTradeButtons.None or AdditionalTradeButtons.MainTab)
             return;
 
+        var barIndex = IndexFromXCoordinate;
+
         if (_tradeButton == null)
         {
             // var text = InputShowAdditionalEntryLabel ? $"{model.TradeType} {model.OrderType} - {model.TradeSize.Lots:F}" : $"{model.TradeType} {model.OrderType}";
             _tradeButton = new Button
             {
-                Text = "Trade",
+                Text = Tr.BUTTON_TRADE,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center,
                 Height = PositionSizer.ControlHeight,
@@ -231,18 +237,38 @@ public class ChartLinesView : IChartLinesViewResources
 
             _tradeButton.Click += TradeButtonOnClick;
             //Chart.AddControl(_tradeButton);
-            Chart.AddControl(_tradeButton, IndexFromXCoordinate, model.EntryPrice);
+            Chart.AddControl(_tradeButton, barIndex, model.EntryPrice);
         }
         else
         {
+            // The button is moved with Chart.MoveControl() when its bar or the entry price has changed.
+            // A button that RemoveLines() has removed is added again.
+            if (_tradeButtonIsOnChart && barIndex == _tradeButtonBarIndex && model.EntryPrice == _tradeButtonPrice)
+                return;
+
             // _tradeButton.Text = InputShowAdditionalEntryLabel ? $"{model.TradeType} {model.OrderType} - {model.TradeSize.Lots:F}" : $"{model.TradeType} {model.OrderType}";
-            Chart.RemoveControl(_tradeButton);
-            Chart.AddControl(_tradeButton, IndexFromXCoordinate, model.EntryPrice);
-            
-            //There's an issue in which using this method below, it causes the button to remain
-            //on chart after the bot has stopped
-            //Chart.MoveControl(_tradeButton, IndexFromXCoordinate, model.EntryPrice);   
+            if (_tradeButtonIsOnChart)
+                Chart.MoveControl(_tradeButton, barIndex, model.EntryPrice);
+            else
+                Chart.AddControl(_tradeButton, barIndex, model.EntryPrice);
         }
+
+        _tradeButtonIsOnChart = true;
+        _tradeButtonBarIndex = barIndex;
+        _tradeButtonPrice = model.EntryPrice;
+    }
+
+    /// <summary>
+    /// Keeps the Trade button at the entry price between two calls of <see cref="DrawTradeButton"/>.
+    /// Called on every update of the lines; only the price changes here.
+    /// </summary>
+    private void MoveTradeButtonToEntry(IModel model)
+    {
+        if (_tradeButton == null || !_tradeButtonIsOnChart || model.EntryPrice == _tradeButtonPrice)
+            return;
+
+        Chart.MoveControl(_tradeButton, _tradeButtonBarIndex, model.EntryPrice);
+        _tradeButtonPrice = model.EntryPrice;
     }
 
     private void TradeButtonOnClick(ButtonClickEventArgs obj)
@@ -258,9 +284,13 @@ public class ChartLinesView : IChartLinesViewResources
         
         _lastKnownStopPrice = model.StopLimitPrice;
         
+        // The distance label of the stop price line is one of the main line labels, as in MT5.
+        if (!InputShowMainLineLabels)
+            return;
+
         var distanceFromEntry = Math.Abs(model.EntryPrice - model.StopLimitPrice) / Symbol.PipSize;
 
-        StopPriceText = Chart.DrawText(StopPriceTextTag, $"{distanceFromEntry:F1}", IndexFromXCoordinate, model.StopLimitPrice, InputStopPriceLabelColor);
+        StopPriceText = Chart.DrawText(StopPriceTextTag, distanceFromEntry.ToString(PipsFormat), IndexFromXCoordinate, model.StopLimitPrice, InputStopPriceLabelColor);
         StopPriceText.IsHidden = model.HideLines;
         StopPriceText.FontSize = InputLabelsFontSize;
         StopPriceText.VerticalAlignment = VerticalAlignment.Bottom;
@@ -282,8 +312,13 @@ public class ChartLinesView : IChartLinesViewResources
         
         var distanceFromEntry = Math.Abs(model.EntryPrice - model.StopLimitPrice) / Symbol.PipSize;
         
-        StopPriceText.Y = model.StopLimitPrice;
-        StopPriceText.Text = $"{distanceFromEntry:F1}";
+        // There is no label without "Show Main Line Labels".
+        if (StopPriceText != null)
+        {
+            StopPriceText.Y = model.StopLimitPrice;
+            StopPriceText.Text = distanceFromEntry.ToString(PipsFormat);
+        }
+
         StopPriceLine.Y = model.StopLimitPrice;
     }
 
@@ -352,7 +387,7 @@ public class ChartLinesView : IChartLinesViewResources
 
             if (InputShowMainLineLabels)
             {
-                targetLine.TargetTextObj = Chart.DrawText(TargetLine.TargetTextTag + index, $"{GetTargetDistancePips(model, index):F1}", IndexFromXCoordinate, takeProfit.Price, InputTpLabelColor);
+                targetLine.TargetTextObj = Chart.DrawText(TargetLine.TargetTextTag + index, GetTargetDistancePips(model, index).ToString(PipsFormat), IndexFromXCoordinate, takeProfit.Price, InputTpLabelColor);
                 targetLine.TargetTextObj.FontSize = InputLabelsFontSize;
                 targetLine.TargetTextObj.IsHidden = model.HideLines;
                 targetLine.TargetTextObj.VerticalAlignment = VerticalAlignment.Bottom;
@@ -365,7 +400,8 @@ public class ChartLinesView : IChartLinesViewResources
 
     public void DrawEntryText(IModel model)
     {
-        if (model.OrderType != OrderType.Instant)
+        // The distance label of the entry line is one of the main line labels, as in MT5.
+        if (InputShowMainLineLabels && model.OrderType != OrderType.Instant)
         {
             int precision = BotTools.CountDecimals(Symbol.TickSize / Symbol.PipSize);
             string formatSpecified = $"F{precision}";
@@ -380,7 +416,7 @@ public class ChartLinesView : IChartLinesViewResources
         //Additional Entry Label just shows the Position Size
         if (InputShowAdditionalEntryLabel /*&& InputAdditionalTradeButtons is AdditionalTradeButtons.Both or AdditionalTradeButtons.AboveTheEntryLine*/)
         {
-            EntryAdditionalText = Chart.DrawText(EntryAdditionalTextTag, model.TradeSize.Lots.ToString("F"), IndexFromXCoordinate, model.EntryPrice, InputEntryLabelColor);
+            EntryAdditionalText = Chart.DrawText(EntryAdditionalTextTag, FormatLots(model, model.TradeSize.Lots), IndexFromXCoordinate, model.EntryPrice, InputEntryLabelColor);
             EntryAdditionalText.FontSize = InputLabelsFontSize;
             EntryAdditionalText.VerticalAlignment = VerticalAlignment.Top;
             EntryAdditionalText.HorizontalAlignment = HorizontalAlignment.Left;
@@ -399,6 +435,9 @@ public class ChartLinesView : IChartLinesViewResources
         _lastKnownEntryPrice = model.EntryPrice;
     }
 
+    /// <summary>The format of a distance in pips, with the decimal places of BotTools.PipDistanceDigits().</summary>
+    private string PipsFormat => $"F{Symbol.PipDistanceDigits()}";
+
     private double GetStopDistancePips(IModel model)
     {
         return model.StopLoss.Pips;
@@ -412,10 +451,16 @@ public class ChartLinesView : IChartLinesViewResources
     private double GetEntryDistancePips(IModel model)
     {
         return model.TradeType == TradeType.Buy 
-            ? (Math.Abs(model.EntryPrice - Symbol.Ask) / Symbol.PipSize).Round(1) : 
-            (Math.Abs(model.EntryPrice - Symbol.Bid) / Symbol.PipSize).Round(1);
+            ? (Math.Abs(model.EntryPrice - Symbol.Ask) / Symbol.PipSize).Round(Symbol.PipDistanceDigits()) :
+            (Math.Abs(model.EntryPrice - Symbol.Bid) / Symbol.PipSize).Round(Symbol.PipDistanceDigits());
     }
     
+    /// <summary>Formats lots for the labels with the decimal places of the volume step (Model.LotsDigits()).</summary>
+    private static string FormatLots(IModel model, double lots)
+    {
+        return lots.ToString("F" + model.LotsDigits());
+    }
+
     private string GetExtraStopLossText(IModel model)
     {
         if (InputHideMoneyAndPipsValues)
@@ -447,10 +492,12 @@ public class ChartLinesView : IChartLinesViewResources
         
         //--
         
-        var volumeDistribution = model.TakeProfits.List[tpIndex].Distribution / 100.0;
+        // The part of the size that this take-profit gets when the trade is sent, not size x share.
+        var partVolumes = model.TakeProfitPartVolumes();
+        var totalVolume = partVolumes.Sum();
+        var volumeDistribution = totalVolume > 0 ? partVolumes[tpIndex] / totalVolume : 0;
 
-        // Distribute the lots proportionally
-        var lots = model.TradeSize.Lots * volumeDistribution;
+        var lots = Symbol.VolumeInUnitsToQuantity(partVolumes[tpIndex]);
 
         // Calculate reward percentage for this TP using the risk-reward relationship
         var tpPips = model.TakeProfits.List[tpIndex].Pips;
@@ -465,9 +512,9 @@ public class ChartLinesView : IChartLinesViewResources
         var rr = rewardRiskRatio;
 
         if (InputHideMoneyAndPipsValues)
-            return $"{lots:F2} Lots {tpPct:F2}% {rr:F2}R";
+            return $"{FormatLots(model, lots)} {Tr.LABEL_LOTS} {tpPct:F2}% {rr:F2}R";
 
-        return $"{lots:F2} Lots {tpPct:F2}% ({tpCurrency:F2} {Account.Asset.Name}) {rr:F2}R";
+        return $"{FormatLots(model, lots)} {Tr.LABEL_LOTS} {tpPct:F2}% ({tpCurrency:F2} {Account.Asset.Name}) {rr:F2}R";
     }
     
     // private void UpdateTextOfFirstTakeProfitWithLots(MainModel model)
@@ -505,14 +552,14 @@ public class ChartLinesView : IChartLinesViewResources
         if (EntryText != null)
         {
             EntryText.Y = model.EntryPrice;
-            EntryText.Text = $"{GetEntryDistancePips(model):F1}";
+            EntryText.Text = GetEntryDistancePips(model).ToString(PipsFormat);
             EntryText.IsHidden = model.OrderType == OrderType.Instant || model.HideLines;   
         }
 
         if (EntryAdditionalText != null)
         {
             EntryAdditionalText.Y = model.EntryPrice;
-            EntryAdditionalText.Text = model.TradeSize.Lots.ToString("F");
+            EntryAdditionalText.Text = FormatLots(model, model.TradeSize.Lots);
             EntryAdditionalText.IsHidden = model.HideLines;
         }
 
@@ -521,10 +568,13 @@ public class ChartLinesView : IChartLinesViewResources
             if (EntryAdditionalText != null)
             {
                 EntryAdditionalText.Y = model.EntryPrice;
-                EntryAdditionalText.Text = model.TradeSize.Lots.ToString("F");   
+                EntryAdditionalText.Text = FormatLots(model, model.TradeSize.Lots);
             }
         }
         
+        // The Trade button stays at the entry line, see MoveTradeButtonToEntry().
+        MoveTradeButtonToEntry(model);
+
         //This is for when there's a takeProfit removed
         if (model.TakeProfits.List.Count < TargetLines.Count)
         {
@@ -572,7 +622,7 @@ public class ChartLinesView : IChartLinesViewResources
 
                     if (InputShowMainLineLabels)
                     {
-                        targetLine.TargetTextObj = Chart.DrawText(TargetLine.TargetTextTag + index, $"{GetTargetDistancePips(model, index):F1}", IndexFromXCoordinate, takeProfit.Price, InputTpLabelColor);
+                        targetLine.TargetTextObj = Chart.DrawText(TargetLine.TargetTextTag + index, GetTargetDistancePips(model, index).ToString(PipsFormat), IndexFromXCoordinate, takeProfit.Price, InputTpLabelColor);
                         targetLine.TargetTextObj.FontSize = InputLabelsFontSize;
                         targetLine.TargetTextObj.IsHidden = model.HideLines;
                         targetLine.TargetTextObj.VerticalAlignment = VerticalAlignment.Bottom;
@@ -607,11 +657,13 @@ public class ChartLinesView : IChartLinesViewResources
             
                     if (InputShowAdditionalTpLabel)
                     {
-                        if (model.TradeType == TradeType.Buy && takeProfit.Price < model.EntryPrice ||
-                            model.TradeType == TradeType.Sell && takeProfit.Price > model.EntryPrice)
+                        // An unset (zero) take-profit is not invalid.
+                        if (takeProfit.Price != 0 &&
+                            (model.TradeType == TradeType.Buy && takeProfit.Price < model.EntryPrice ||
+                             model.TradeType == TradeType.Sell && takeProfit.Price > model.EntryPrice))
                         {
                             //draw Invalid TP
-                            targetLine.TargetAdditionalTextObj = Chart.DrawText(TargetLine.TargetAdditionalTextTag + index, "Invalid TP", IndexFromXCoordinate, takeProfit.Price, InputTpLabelColor); 
+                            targetLine.TargetAdditionalTextObj = Chart.DrawText(TargetLine.TargetAdditionalTextTag + index, Tr.LABEL_WARNING_INVALID_TP, IndexFromXCoordinate, takeProfit.Price, InputTpLabelColor); 
                         }
                         else
                         {
@@ -693,8 +745,9 @@ public class ChartLinesView : IChartLinesViewResources
         
         if (_tradeButton != null)
         {
-            Print("Removing trade button");
+            //Print("Removing trade button");
             Chart.RemoveControl(_tradeButton);
+            _tradeButtonIsOnChart = false;
         }
 
         for (var index = 0; index < TargetLines.Count; index++)
@@ -831,8 +884,9 @@ public class ChartLinesView : IChartLinesViewResources
         }
     }
 
+    // Under Lock TP, no take-profit line can be dragged.
     private static bool IsTargetLineInteractive(IModel model, int index) =>
-        !(model.TakeProfits.LockedOnStopLoss && index == 0);
+        !model.TakeProfits.LockedOnStopLoss;
 
     private void RemoveChartObject(ChartObject chartObject, string tag)
     {

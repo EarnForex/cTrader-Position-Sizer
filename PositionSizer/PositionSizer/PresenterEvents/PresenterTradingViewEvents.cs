@@ -12,12 +12,6 @@ public partial class PositionSizer
 
     private void TradingViewOnTrailingStopValueChanged(object sender, TrailingStopValueChangedEventArgs e)
     {
-        if (TrailingStop == null)
-        {
-            TrailingStop = new TrailingStop(this);
-            _riskManagers.Add(TrailingStop);   
-        }
-        
         Model.TrailingStopPips = e.TrailingStop;
                 
         SetupWindowView.Update(Model);
@@ -25,12 +19,6 @@ public partial class PositionSizer
 
     private void TradingViewOnBreakevenValueChanged(object sender, BreakevenValueChangedEventArgs e)
     {
-        if (BreakEven == null)
-        {
-            BreakEven = new BreakEven(this);
-            _riskManagers.Add(BreakEven);
-        }
-        
         Model.BreakEvenPips = e.Breakeven;
         
         BreakEven.UpdateTriggers();
@@ -216,7 +204,7 @@ public partial class PositionSizer
     
     private void TradingViewOnFillEquidistantButtonClick(object sender, EventArgs e)
     {
-        Print($"Filling equidistant Button Clicked");
+        //Print($"Filling equidistant Button Clicked");
         
         var isFirstTpInvalid = Model.TradeType == TradeType.Buy 
             ? Model.TakeProfits.List[0].Price <= Model.EntryPrice
@@ -235,23 +223,30 @@ public partial class PositionSizer
             switchModeLater = true;
         }
         
+        // Take-profit number i + 1 gets (N - i) / N of the main distance, as in MT5 (OnClickBtnTPsInward()).
+        // The main take-profit stays the farthest one.
         Model.ChangeTakeProfitPips(0, mainDistancePips);
         for (int i = Model.TakeProfits.List.Count - 1; i >= 1; i--)
         {
-            var distance = mainDistancePips * i / totalTps;
+            var distance = mainDistancePips * (totalTps - i) / totalTps;
             Model.ChangeTakeProfitPips(i, distance);
         }
         
         if (switchModeLater) 
             SwitchTakeProfitBetweenPipsAndLevel();
         
+        RoundTakeProfitDistances();
+
+        // The take-profits have moved: update the reward and the R/R at once.
+        Model.UpdateTradeSizeValues(InputRoundingPositionSizeAndPotentialReward);
+
         SetupWindowView.Update(Model);
         SetupWindowView.TradingView.TpDistribution.UpdateTpRowValues(Model);
     }
     
     private void TradingViewOnPlaceBeyondMainTpButtonClick(object sender, EventArgs e)
     {
-        Print($"Place Beyond Main TP Button Clicked");
+        //Print($"Place Beyond Main TP Button Clicked");
 
         var isFirstTpInvalid = Model.TradeType == TradeType.Buy 
             ? Model.TakeProfits.List[0].Price <= Model.EntryPrice
@@ -266,8 +261,20 @@ public partial class PositionSizer
             Model.ChangeTakeProfitPips(i, mainDistancePips * (i + 1));
         }
         
+        RoundTakeProfitDistances();
+
+        // The same here.
+        Model.UpdateTradeSizeValues(InputRoundingPositionSizeAndPotentialReward);
+
         SetupWindowView.Update(Model);
         SetupWindowView.TradingView.TpDistribution.UpdateTpRowValues(Model);
+    }
+
+    /// <summary>Rounds the distance of every take-profit, from its price, to the precision it is kept with.</summary>
+    private void RoundTakeProfitDistances()
+    {
+        for (var i = 0; i < Model.TakeProfits.List.Count; i++)
+            Model.UpdateTakeProfitPrice(i, Model.TakeProfits.List[i].Price);
     }
     
     private void TradingViewOnShareOrPercentageButtonClick(object sender, EventArgs e)
@@ -275,32 +282,38 @@ public partial class PositionSizer
         ChangeDistributionMode();
         ProcessVolumeDistribution();
 
+        // The parts of the trade have changed: update the reward and the R/R at once.
+        Model.UpdateTradeSizeValues(InputRoundingPositionSizeAndPotentialReward);
+
         SetupWindowView.Update(Model);
         SetupWindowView.TradingView.TpDistribution.UpdateTpRowValues(Model);
     }
 
     private void TradingViewOnPriceChanged(object sender, TpDistributionPriceChangedEventArgs e)
     {
-        Print($"Price Changed: {e.Id} - {e.Price}");
-        
         Model.UpdateTakeProfitPrice(e.Id, e.Price);
         
+        // Update the reward and the R/R at once.
+        Model.UpdateTradeSizeValues(InputRoundingPositionSizeAndPotentialReward);
+
         SetupWindowView.Update(Model);
     }
     
     private void TradingViewOnPercentageChanged(object sender, TpDistributionPercentageChangedEventArgs e)
     {
-        Print($"Percentage Changed: {e.Id} - {e.Percentage}");
-        
         //need to make sure that when I update TakeProfits from file, it is the same reference
-        Model.TakeProfits.List[e.Id].Distribution = e.Percentage;
+        // A share is kept from 0 to 100 with one decimal place, rounded down.
+        Model.TakeProfits.List[e.Id].Distribution = TakeProfits.FloorShare(e.Percentage);
         
+        // The parts of the trade have changed: update the reward, the R/R, and the labels of the take-profit lines at once.
+        Model.UpdateTradeSizeValues(InputRoundingPositionSizeAndPotentialReward);
+        SetupWindowView.Update(Model);
         SetupWindowView.TradingView.TpDistribution.UpdateTpRowValues(Model);
     }
     
     private void TradingViewAreaClicked(ButtonClickEventArgs obj)
     {
-        Print($"Trading View Area Clicked");
+        //Print($"Trading View Area Clicked");
     }
     
     #endregion

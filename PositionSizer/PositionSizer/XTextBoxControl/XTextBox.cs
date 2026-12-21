@@ -285,6 +285,12 @@ public abstract class XTextBox<T> : CustomControl, IControlValue<T>
 
     public bool ValidationAllowZero { get; set; } = true;
 
+    /// <summary>
+    /// Whether a negative number is a valid value.
+    /// Only the Breakeven field of the Trading tab sets it.
+    /// </summary>
+    public bool ValidationAllowNegative { get; set; }
+
     public abstract void TryValidateText();
 
     public virtual void SetCustomStyle(CustomStyle style)
@@ -353,7 +359,11 @@ public abstract class XTextBox<T> : CustomControl, IControlValue<T>
         if (!EnterKeyPressed)
             return;
 
-        TextBox.Text = RemoveAllWhiteSpaces(TextBox.Text);
+        // Enter leaves a line break in the text.
+        // In a text input, only the line break is removed; in a number input, all white space is.
+        TextBox.Text = typeof(T) == typeof(string)
+            ? RemoveLineBreaks(TextBox.Text)
+            : RemoveAllWhiteSpaces(TextBox.Text);
         TextUpdatedByEnter?.Invoke(this, EventArgs.Empty);
     }
 
@@ -380,6 +390,9 @@ public abstract class XTextBox<T> : CustomControl, IControlValue<T>
 
     private string RemoveAllWhiteSpaces(string text) =>
         new(text.Where(c => !char.IsWhiteSpace(c)).ToArray());
+
+    private string RemoveLineBreaks(string text) =>
+        text.Replace("\r", string.Empty).Replace("\n", string.Empty);
 
     #region ControlValue
 

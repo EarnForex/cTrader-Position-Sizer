@@ -44,6 +44,10 @@ public interface IModel
     StopLoss StopLoss { get; set; }
     TradeSize TradeSize { get; set; }
     bool HideLines { get; set; }
+
+    /// <summary>Whether the Costs side panel is shown. One of the saved settings.</summary>
+    bool ShowCostsPanel { get; set; }
+
     AccountSize AccountSize { get; set; }
     bool IsAtrModeActive { get; set; }
     int Period { get; set; }
@@ -53,9 +57,29 @@ public interface IModel
     bool TakeProfitSpreadAdjusted { get; set; }
     double RealStopLossPips { get; }
     double RealTakeProfitPips(int index);
+
+    /// <summary>The same for an order with another entry price than that of the panel.</summary>
+    double RealTakeProfitPips(int index, double entryPrice);
+
+    /// <summary>
+    /// The factor for a loss at the stop-loss when the account currency is the base currency of the symbol.
+    /// See UseFutureRate in TradeSizeMethods.cs.
+    /// </summary>
+    double StopLossRateFactor();
+
+    /// <summary>
+    /// Whether a part of the trade has no take-profit.
+    /// The reward and the reward/risk ratio are not calculated then.
+    /// </summary>
+    bool IsAnyTakeProfitNotSet();
+
     SerializableTimeFrame AtrTimeFrame { get; set; }
     AtrCandle AtrCandle { get; set; }
     TakeProfits TakeProfits { get; set; }
+
+    /// <summary>The volume of every take-profit part of the planned size in units.</summary>
+    double[] TakeProfitPartVolumes();
+
     double TrailingStopPips { get; set; }
     double BreakEvenPips { get; set; }
     string Label { get; set; }
@@ -87,6 +111,7 @@ public interface IModel
     double FutureFreeMargin { get; set; }
     double MaxPositionSizeByMargin { get; set; }
     double CustomLeverage { get; set; }
+    double SymbolLeverage { get; set; }
     MarginUtilizationBase MarginUtilizationBase { get; set; }
     double MubStartingBalance { get; set; }
     double MarginUtilizedCurrent { get; set; }
@@ -104,10 +129,37 @@ public interface IModel
     void UpdateAccountSizeMode(AccountSizeMode newMode, double currentPortfolioRisk, RoundingMode roundingMode);
     void UpdateAccountSizeValue(double newValue, RoundingMode roundingMode);
     void UpdateAccountSizeValue(RoundingMode roundingMode);
+    void RefreshAccountSizeValue(double currentPortfolioRisk);
     void UpdateMarginUtilization();
+    /// <summary>Calculates the margin of the portfolio for the Margin tab, see Model.CalculatePortfolioMargin().</summary>
+    void UpdatePortfolioMargin();
+    void UpdatePortfolioMarginPaced();
+    double GetPortfolioMargin();
+    double GetPotentialPortfolioMargin();
+    /// <summary>The margin of the planned position alone, for "Planned Position" of the Margin tab.</summary>
+    double PlannedPositionMargin();
+    /// <summary>The portfolio margin without and with a trade about to be sent, for the margin limits of the Trading tab.</summary>
+    double[] GetTradeLimitMargin(bool chartSymbolOnly, bool isInstant, double entryPrice, double realStopLossPips, double[] partVolumes, bool isConverted);
     double CommissionFromVolume();
     double StandardCommission();
-    string Trade(Symbol symbol);
+
+    /// <summary>
+    /// How far beyond its entry a position must close to pay for its round-trip commission, in pips.
+    /// Zero without "Use Commission to Set TP Distance".
+    /// </summary>
+    double BreakevenCommissionPips();
+
+    /// <summary>The trading costs of the planned position, for the Costs side panel.</summary>
+    Costs CalculateCosts();
+
+    string Trade(Symbol symbol, double lots, int numberOfOrders);
+
+    /// <summary>The confirmation text for an order that differs from that of the panel in type, entry, and risk.</summary>
+    string Trade(Symbol symbol, double lots, int numberOfOrders, OrderType orderType, double entryPrice, double orderRisk);
+
+    /// <summary>The number of decimal places that lots are shown with: those of the volume step.</summary>
+    int LotsDigits();
+
     void UpdateWithTradeSizeLots(double lots);
     void UpdateWithRiskInCurrency(double moneyRisk, RoundingMode roundingMode);
     void UpdateWithRiskPercentage(double riskPercentage, RoundingMode roundingMode);
@@ -143,6 +195,7 @@ public interface IModel
     void UpdateTakeProfitPipsLockedOnStopLoss(int id);
     void RefreshCommissionPipsExtra();
     void SetTakeProfitLockedMultiplier(double value);
+    void SetTakeProfitMultiplier(int id, double value);
     void SyncAtrTakeProfitMultiplierFromLocked();
     void ChangeTakeProfitPips(int id, double pips);
     void UpdateTakeProfitFromAtr();
@@ -151,12 +204,24 @@ public interface IModel
     void UpdateTakeProfitPriceFromPips();
     void NormalizeTakeProfitPips();
     void UpdateReadOnlyValues();
+    /// <summary>The same for ticks and the timer: skipped while the portfolio is slow to calculate.</summary>
+    void UpdateReadOnlyValuesPaced();
+    /// <summary>The cost of the portfolio calculations since the last call, for the log (LogWorkload).</summary>
+    string TakePortfolioWalkReport();
+    /// <summary>What the portfolio of the Risk tab is calculated from, for the log (LogPortfolioInputs).</summary>
+    string DescribePortfolio();
     double GetUpdatedRiskLots();
     double GetUpdatedRiskCurrency();
-    public double GetCustomRiskCurrency(Position[] positions, PendingOrder[] pendingOrders);
-    public double GetCustomRiskPercentage(Position[] positions, PendingOrder[] pendingOrders);
+    /// <summary>The portfolio risk without and with a trade about to be sent, for the risk limits of the Trading tab.</summary>
+    double[] GetTradeLimitRisk(bool chartSymbolOnly, bool isInstant, double entryPrice, double realStopLossPips, double[] partVolumes, bool isConverted);
     double GetUpdatedRewardCurrency();
     void UpdateEntryPrice(double price, EntryPriceUpdateReason reason);
     public void UpdateTradeSizeValues(RoundingMode roundingMode);
     public bool IsAnyTakeProfitInvalid();
+
+    /// <summary>Whether the take-profit with this index is on the wrong side of the entry ("Invalid TP").</summary>
+    bool IsTakeProfitInvalid(int index);
+
+    /// <summary>The same for an order with another entry price than that of the panel.</summary>
+    bool IsTakeProfitInvalid(int index, double entryPrice);
 }

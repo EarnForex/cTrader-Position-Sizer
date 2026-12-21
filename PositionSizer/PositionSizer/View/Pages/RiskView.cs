@@ -18,6 +18,7 @@ public interface IRiskViewResources
     XTextBoxDouble MakeTextBoxDouble(double defaultValue, int digits, EventHandler<ControlValueUpdatedEventArgs<double>> valueUpdatedHandler);
     XTextBoxString MakeTextBoxString(string defaultValue, EventHandler<ControlValueUpdatedEventArgs<string>> valueUpdatedHandler);
     Button MakeButton(string text);
+    Button MakeCostsButton(WindowActive tab);
 }
 
 public class RiskView : Button, IRiskViewResources
@@ -38,20 +39,18 @@ public class RiskView : Button, IRiskViewResources
     private readonly XTextBoxDouble _potentialPortfolioRewardCurrencyTextBox;
     private readonly XTextBoxDouble _potentialPortfolioRewardPercentageTextBox;
     private readonly XTextBoxString _potentialPortfolioRewardRiskRatioTextBox;
-    private readonly Button _includeOrdersModeButton;
-    private readonly Button _includeSymbolsModeButton;
-    private readonly Button _includeDirectionsModeButton;
+    private readonly PortfolioFiltersView _filters;
     
     public event EventHandler IgnoreOrdersWithoutStopLossCheckBoxChecked;
     public event EventHandler IgnoreOrdersWithoutStopLossCheckBoxUnchecked;
     public event EventHandler IgnoreOrdersWithoutTakeProfitCheckBoxChecked;
     public event EventHandler IgnoreOrdersWithoutTakeProfitCheckBoxUnchecked;
-    public event EventHandler IncludeOrdersModeChanged;
-    public event EventHandler IncludeSymbolsModeChanged;
-    public event EventHandler IncludeDirectionsModeChanged;
+    public event EventHandler<IncludeOrdersModeChangedEventArgs> IncludeOrdersModeChanged;
+    public event EventHandler<IncludeSymbolsModeChangedEventArgs> IncludeSymbolsModeChanged;
+    public event EventHandler<IncludeDirectionsModeChangedEventArgs> IncludeDirectionsModeChanged;
     
-    private const int ButtonsWidth = 85;
-    private const int ButtonsHeight = 25;
+    // The width of each of the three figure columns, in pixels.
+    private const int FiguresColumnWidth = 90;
 
     public RiskView(IRiskViewResources resources, IModel model)
     {
@@ -66,25 +65,26 @@ public class RiskView : Button, IRiskViewResources
 
         var row = 0;
         
-        var includeOrderTextBlock = MakeTextBlock("Include Orders");
-        _includeOrdersModeButton = MakeButton(BotTools.GetDescription(model.IncludeOrdersMode));
-        _includeOrdersModeButton.Width = ButtonsWidth;
-        _includeOrdersModeButton.Height = ButtonsHeight;
-        _includeOrdersModeButton.Click += IncludeOrdersModeButtonOnClick;
-        
-        _grid.AddChild(includeOrderTextBlock, row, 0, 1, 1);
-        _grid.AddChild(_includeOrdersModeButton, row++, 1, 1, 1);
+        // Three rows of radio buttons, then the two checkboxes, as in MT5 since 3.17.
+        // The Margin tab can show the same three rows, see PortfolioFiltersView.
+        _filters = new PortfolioFiltersView("Risk", _resources.CustomStyle, FiguresColumnWidth);
+        _filters.IncludeOrdersModeChanged += (_, e) => IncludeOrdersModeChanged?.Invoke(this, e);
+        _filters.IncludeSymbolsModeChanged += (_, e) => IncludeSymbolsModeChanged?.Invoke(this, e);
+        _filters.IncludeDirectionsModeChanged += (_, e) => IncludeDirectionsModeChanged?.Invoke(this, e);
+        _filters.AddTo(_grid, row, 0, 1, 1, 3);
+        _filters.Update(model);
+        row += 3;
 
         #region CheckBoxes
         
-        _ignoreOrdersWithoutStopLossCheckBox = MakeCheckBox("Ignore Orders Without Stop Loss");
+        _ignoreOrdersWithoutStopLossCheckBox = MakeCheckBox(Tr.CHECKBOX_IGNORE_ORDERS_WO_SL);
         
         _ignoreOrdersWithoutStopLossCheckBox.Checked += _ => IgnoreOrdersWithoutStopLossCheckBoxChecked?.Invoke(this, EventArgs.Empty);
         _ignoreOrdersWithoutStopLossCheckBox.Unchecked += _ => IgnoreOrdersWithoutStopLossCheckBoxUnchecked?.Invoke(this, EventArgs.Empty);
         
         _grid.AddChild(_ignoreOrdersWithoutStopLossCheckBox, row++, 0, 1, 4);
         
-        _ignoreOrdersWithoutTakeProfitCheckBox = MakeCheckBox("Ignore Orders Without Take Profit");
+        _ignoreOrdersWithoutTakeProfitCheckBox = MakeCheckBox(Tr.CHECKBOX_IGNORE_ORDERS_WO_TP);
         
         _ignoreOrdersWithoutTakeProfitCheckBox.Checked += _ => IgnoreOrdersWithoutTakeProfitCheckBoxChecked?.Invoke(this, EventArgs.Empty);
         _ignoreOrdersWithoutTakeProfitCheckBox.Unchecked += _ => IgnoreOrdersWithoutTakeProfitCheckBoxUnchecked?.Invoke(this, EventArgs.Empty);
@@ -93,39 +93,21 @@ public class RiskView : Button, IRiskViewResources
 
         #endregion
         
-        var includeSymbolsTextBlock = MakeTextBlock("Include Symbols");
-        _includeSymbolsModeButton = MakeButton(BotTools.GetDescription(model.IncludeSymbolsMode));
-        _includeSymbolsModeButton.Width = ButtonsWidth;
-        _includeSymbolsModeButton.Height = ButtonsHeight;
-        _includeSymbolsModeButton.Click += IncludeSymbolsModeButtonOnClick;
-        
-        _grid.AddChild(includeSymbolsTextBlock, row, 0, 1, 1);
-        _grid.AddChild(_includeSymbolsModeButton, row++, 1, 1, 1);
-        
-        var includeDirectionsTextBlock = MakeTextBlock("Include");
-        _includeDirectionsModeButton = MakeButton(BotTools.GetDescription(model.IncludeDirectionsMode));
-        _includeDirectionsModeButton.Width = ButtonsWidth;
-        _includeDirectionsModeButton.Height = ButtonsHeight;
-        _includeDirectionsModeButton.Click += IncludeDirectionsModeButtonOnClick;
-        
-        _grid.AddChild(includeDirectionsTextBlock, row, 0, 1, 1);
-        _grid.AddChild(_includeDirectionsModeButton, row++, 1, 1, 1);
-
         #region CurrentPortfolio
 
-        var currentPortfolioRiskCurrencyTextBlock = MakeTextBlock($"Risk {Account.Asset.Name}");
+        var currentPortfolioRiskCurrencyTextBlock = MakeTextBlock(Tr.LABEL_RISK + " " + Account.Asset.Name);
         
         _grid.AddChild(currentPortfolioRiskCurrencyTextBlock, row, 1);
         
-        var currentPortfolioRiskPercentageTextBlock = MakeTextBlock("Risk %");
+        var currentPortfolioRiskPercentageTextBlock = MakeTextBlock(Tr.LABEL_RISK + " %");
         
         _grid.AddChild(currentPortfolioRiskPercentageTextBlock, row, 2);
         
-        var currentPortfolioLotsTextBlock = MakeTextBlock("Lots");
+        var currentPortfolioLotsTextBlock = MakeTextBlock(Tr.LABEL_LOTS);
         
         _grid.AddChild(currentPortfolioLotsTextBlock, row++, 3);
         
-        var currentPortfolioLabelTextBlock = MakeTextBlock("Current Portfolio:");
+        var currentPortfolioLabelTextBlock = MakeTextBlock(Tr.LABEL_CURRENT_PORTFOLIO + ":");
         
         _grid.AddChild(currentPortfolioLabelTextBlock, row, 0);
         
@@ -137,15 +119,15 @@ public class RiskView : Button, IRiskViewResources
         
         _grid.AddChild(_currentPortfolioRiskPercentageTextBox, row, 2);
         
-        _currentPortfolioLotsTextBox = MakeTextBox(0);
+        _currentPortfolioLotsTextBox = MakeTextBox(0, model.LotsDigits());
         
         _grid.AddChild(_currentPortfolioLotsTextBox, row++, 3);
         
-        var currentPortfolioRewardCurrencyTextBlock = MakeTextBlock($"Reward {Account.Asset.Name}");
+        var currentPortfolioRewardCurrencyTextBlock = MakeTextBlock(Tr.LABEL_REWARD + " " + Account.Asset.Name);
         
         _grid.AddChild(currentPortfolioRewardCurrencyTextBlock, row, 1);
         
-        var currentPortfolioRewardPercentageTextBlock = MakeTextBlock($"Reward %");
+        var currentPortfolioRewardPercentageTextBlock = MakeTextBlock(Tr.LABEL_REWARD + " %");
         
         _grid.AddChild(currentPortfolioRewardPercentageTextBlock, row, 2);
         
@@ -169,19 +151,19 @@ public class RiskView : Button, IRiskViewResources
 
         #region PotentialPortfolio
 
-        var potentialPortfolioRiskCurrencyTextBlock = MakeTextBlock($"Risk {Account.Asset.Name}");
+        var potentialPortfolioRiskCurrencyTextBlock = MakeTextBlock(Tr.LABEL_RISK + " " + Account.Asset.Name);
         
         _grid.AddChild(potentialPortfolioRiskCurrencyTextBlock, row, 1);
         
-        var potentialPortfolioRiskPercentageTextBlock = MakeTextBlock("Risk %");
+        var potentialPortfolioRiskPercentageTextBlock = MakeTextBlock(Tr.LABEL_RISK + " %");
         
         _grid.AddChild(potentialPortfolioRiskPercentageTextBlock, row, 2);
         
-        var potentialPortfolioLotsTextBlock = MakeTextBlock("Lots");
+        var potentialPortfolioLotsTextBlock = MakeTextBlock(Tr.LABEL_LOTS);
         
         _grid.AddChild(potentialPortfolioLotsTextBlock, row++, 3);
         
-        var potentialPortfolioLabelTextBlock = MakeTextBlock("Potential Portfolio:");
+        var potentialPortfolioLabelTextBlock = MakeTextBlock(Tr.LABEL_POTENTIAL_PORTFOLIO + ":");
         
         _grid.AddChild(potentialPortfolioLabelTextBlock, row, 0);
         
@@ -193,7 +175,7 @@ public class RiskView : Button, IRiskViewResources
         
         _grid.AddChild(_potentialPortfolioRiskPercentageTextBox, row, 2);
         
-        _potentialPortfolioLotsTextBox = MakeTextBoxDouble(0, digits: InputCalculateUnadjustedPositionSize ? 8 : 2, valueUpdatedHandler: (_,_) => {});
+        _potentialPortfolioLotsTextBox = MakeTextBoxDouble(0, digits: model.LotsDigits(), valueUpdatedHandler: (_,_) => {});
         _potentialPortfolioLotsTextBox.SetCustomStyle(_resources.CustomStyle);
         _potentialPortfolioLotsTextBox.Width = 85;
         _potentialPortfolioLotsTextBox.IsReadOnly = true;
@@ -201,11 +183,11 @@ public class RiskView : Button, IRiskViewResources
         
         _grid.AddChild(_potentialPortfolioLotsTextBox, row++, 3);
         
-        var potentialPortfolioRewardCurrencyTextBlock = MakeTextBlock($"Reward {Account.Asset.Name}");
+        var potentialPortfolioRewardCurrencyTextBlock = MakeTextBlock(Tr.LABEL_REWARD + " " + Account.Asset.Name);
         
         _grid.AddChild(potentialPortfolioRewardCurrencyTextBlock, row, 1);
         
-        var potentialPortfolioRewardPercentageTextBlock = MakeTextBlock("Reward %");
+        var potentialPortfolioRewardPercentageTextBlock = MakeTextBlock(Tr.LABEL_REWARD + " %");
         
         _grid.AddChild(potentialPortfolioRewardPercentageTextBlock, row, 2);
         
@@ -235,13 +217,16 @@ public class RiskView : Button, IRiskViewResources
         earnForexTextBlock.ForegroundColor = InputDarkMode ? Color.LightGreen : Color.Green;
         
         _grid.AddChild(earnForexTextBlock, row, 0);
+
+        // The button of the Costs side panel, at the right of the row of the website address.
+        _grid.AddChild(MakeCostsButton(WindowActive.Risk), row, 2, 1, 2);
         
         _grid.Width = 400;
         _grid.Margin = 0;
         _grid.Columns[0].SetWidthInPixels(100);
-        _grid.Columns[1].SetWidthInPixels(90);
-        _grid.Columns[2].SetWidthInPixels(90);
-        _grid.Columns[3].SetWidthInPixels(90);
+        _grid.Columns[1].SetWidthInPixels(FiguresColumnWidth);
+        _grid.Columns[2].SetWidthInPixels(FiguresColumnWidth);
+        _grid.Columns[3].SetWidthInPixels(FiguresColumnWidth);
         //
         // for (int i = 0; i < 13; i++)
         // {
@@ -254,28 +239,11 @@ public class RiskView : Button, IRiskViewResources
         // }
     }
 
-    private void IncludeDirectionsModeButtonOnClick(ButtonClickEventArgs obj)
-    {
-        IncludeDirectionsModeChanged?.Invoke(this, EventArgs.Empty);
-    }
-
-    private void IncludeSymbolsModeButtonOnClick(ButtonClickEventArgs obj)
-    {
-        IncludeSymbolsModeChanged?.Invoke(this, EventArgs.Empty);
-    }
-
-    private void IncludeOrdersModeButtonOnClick(ButtonClickEventArgs obj)
-    {
-        IncludeOrdersModeChanged?.Invoke(this, EventArgs.Empty);
-    }
-
     public void Update(IModel model)
     {
-        _includeOrdersModeButton.Text = BotTools.GetDescription(model.IncludeOrdersMode);
+        _filters.Update(model);
         _ignoreOrdersWithoutStopLossCheckBox.IsChecked = model.IgnoreOrdersWithoutStopLoss;
         _ignoreOrdersWithoutTakeProfitCheckBox.IsChecked = model.IgnoreOrdersWithoutTakeProfit;
-        _includeSymbolsModeButton.Text = BotTools.GetDescription(model.IncludeSymbolsMode);
-        _includeDirectionsModeButton.Text = BotTools.GetDescription(model.IncludeDirectionsMode);
 
         _currentPortfolioRiskCurrencyTextBox.Value = model.CurrentPortfolio.RiskCurrency;
         _currentPortfolioRiskPercentageTextBox.Value = model.CurrentPortfolio.RiskPercentage;
@@ -284,16 +252,7 @@ public class RiskView : Button, IRiskViewResources
         _currentPortfolioRewardCurrencyTextBox.Value = model.CurrentPortfolio.RewardCurrency;
         _currentPortfolioRewardPercentageTextBox.Value = model.CurrentPortfolio.RewardPercentage;
 
-        // On MQL5 it is set as "-"
-        if ((model.CurrentPortfolio.RiskCurrency == 0 && model.CurrentPortfolio.RewardCurrency == 0) ||
-            (double.IsPositiveInfinity(model.CurrentPortfolio.RiskCurrency) && double.IsPositiveInfinity(model.CurrentPortfolio.RewardCurrency)))
-        {
-            _currentPortfolioRewardRiskRatioTextBox.Value = "-";
-        }
-        else
-        {
-            _currentPortfolioRewardRiskRatioTextBox.Value = model.CurrentPortfolio.RewardRiskRatio.ToString();
-        }
+        _currentPortfolioRewardRiskRatioTextBox.Value = FormatRewardRiskRatio(model.CurrentPortfolio);
         
         _potentialPortfolioRiskCurrencyTextBox.Value = model.PotentialPortfolio.RiskCurrency;
         _potentialPortfolioRiskPercentageTextBox.Value = model.PotentialPortfolio.RiskPercentage;
@@ -302,15 +261,32 @@ public class RiskView : Button, IRiskViewResources
         _potentialPortfolioRewardCurrencyTextBox.Value = model.PotentialPortfolio.RewardCurrency;
         _potentialPortfolioRewardPercentageTextBox.Value = model.PotentialPortfolio.RewardPercentage;
         
-        if ((model.PotentialPortfolio.RiskCurrency == 0 && model.PotentialPortfolio.RewardCurrency == 0) ||
-            (double.IsPositiveInfinity(model.PotentialPortfolio.RiskCurrency) && double.IsPositiveInfinity(model.PotentialPortfolio.RewardCurrency)))
-        {
-            _potentialPortfolioRewardRiskRatioTextBox.Value = "-";
-        }
-        else
-        {
-            _potentialPortfolioRewardRiskRatioTextBox.Value = model.PotentialPortfolio.RewardRiskRatio.ToString();
-        }
+        _potentialPortfolioRewardRiskRatioTextBox.Value = FormatRewardRiskRatio(model.PotentialPortfolio);
+    }
+
+    /// <summary>
+    /// The reward/risk ratio of a portfolio as text, with the rules of MT5 (CalculatePortfolioRisk).
+    /// "-" when both are unlimited or both are absent.
+    /// The infinity sign when the reward is unlimited or when there is a reward and no risk.
+    /// Zero when the risk is unlimited.
+    /// Otherwise, the ratio with two decimal places.
+    /// </summary>
+    private static string FormatRewardRiskRatio(Portfolio portfolio)
+    {
+        const string infinitySign = "\u221E";
+        var risk = portfolio.RiskCurrency;
+        var reward = portfolio.RewardCurrency;
+
+        if (double.IsPositiveInfinity(reward))
+            return double.IsPositiveInfinity(risk) ? "-" : infinitySign;
+
+        if (double.IsPositiveInfinity(risk))
+            return 0.0.ToString("F2");
+
+        if (risk == 0)
+            return reward != 0 ? infinitySign : "-";
+
+        return (reward / risk).ToString("F2");
     }
 
     private CheckBox MakeCheckBox(string text) =>
@@ -333,9 +309,9 @@ public class RiskView : Button, IRiskViewResources
             Margin = new Thickness(1)
         };
 
-    private XTextBoxDouble MakeTextBox(double defaultValue)
+    private XTextBoxDouble MakeTextBox(double defaultValue, int digits = 2)
     {
-        var tb = MakeTextBoxDouble(defaultValue, digits: 2, valueUpdatedHandler: (_,_) => {});
+        var tb = MakeTextBoxDouble(defaultValue, digits: digits, valueUpdatedHandler: (_,_) => {});
         tb.SetCustomStyle(_resources.CustomStyle);
         tb.Width = 85;
         tb.IsReadOnly = true;
@@ -401,4 +377,7 @@ public class RiskView : Button, IRiskViewResources
 
     public Button MakeButton(string text) => 
         _resources.MakeButton(text);
+
+    public Button MakeCostsButton(WindowActive tab) =>
+        _resources.MakeCostsButton(tab);
 }

@@ -45,7 +45,8 @@ public class XTextBoxDouble : XTextBox<double>
 
         if (double.TryParse(TextBox.Text, out var value) &&
             (value >= 0 && ValidationAllowZero ||
-             value > 0 && !ValidationAllowZero))
+             value > 0 && !ValidationAllowZero ||
+             value < 0 && ValidationAllowNegative))
         {
             BackgroundColor = DefaultBackgroundColor;
             Value = value;

@@ -86,4 +86,26 @@ public partial class Model
 
         return Symbol.BaseAsset.Convert(accountAsset, lotSize);
     }
+
+    /// <summary>
+    /// How far beyond its entry a position must close to pay for its round-trip commission, in pips.
+    /// For the Breakeven of the Trading tab, as in MT5 (DoBreakEven()).
+    /// Zero without "Use Commission to Set TP Distance" or without a commission.
+    /// </summary>
+    public double BreakevenCommissionPips()
+    {
+        if (!InputUseCommissionToSetTpDistance)
+            return 0;
+
+        var commission = StandardCommission();
+        var lotSize = Symbol.LotSize == 0 ? InputFallbackLotSize : Symbol.LotSize;
+        var pipValueOfOneLot = Symbol.PipValue * lotSize;
+
+        if (!(commission > 0) || !(pipValueOfOneLot > 0))
+            return 0;
+
+        var pips = 2 * commission / pipValueOfOneLot;
+
+        return double.IsNaN(pips) || double.IsInfinity(pips) ? 0 : pips;
+    }
 }
